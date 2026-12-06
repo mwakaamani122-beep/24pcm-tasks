@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Join 24PCM Tasks</title>
+<link rel="stylesheet" href="shared.css">
+</head>
+<body>
+<header><div class="logo"><a href="index.html" style="color:inherit;text-decoration:none">24<b>PCM</b></a> <span class="sub" style="font-weight:400;font-size:13px">Tasks</span></div></header>
+<div class="wrap">
+  <div class="tabs"><button id="tl">Log in</button><button id="ts">Sign up</button></div>
+  <div id="signup">
+    <div class="roles"><button id="rc">🧾 I need tasks done</button><button id="rw">💸 I want to earn</button></div>
+    <label>Full name</label><input id="n" autocomplete="name">
+    <label>Phone number (M-Pesa, e.g. 0712345678)</label><input id="p" inputmode="tel" autocomplete="tel">
+    <label>Email</label><input id="e" type="email" autocomplete="email">
+    <label>Password (at least 6 characters)</label><input id="pw" type="password" autocomplete="new-password">
+    <label class="chk" id="agew"><input type="checkbox" id="age"> I am 18 years or older</label>
+    <p class="err" id="err1"></p><button class="gold" id="go1" style="width:100%">Create account</button>
+  </div>
+  <div id="loginbox">
+    <label>Email</label><input id="le" type="email" autocomplete="email">
+    <label>Password</label><input id="lp" type="password" autocomplete="current-password">
+    <p class="err" id="err2"></p><button class="gold" id="go2" style="width:100%">Log in</button>
+  </div>
+</div>
+<script type="module">
+import { register, login, getProfile, homeFor, waitUser, friendly, $ } from "./auth.js";
+const q = new URLSearchParams(location.search);
+let role = q.get("role") === "worker" ? "worker" : "customer", mode = "signup";
+function draw(){
+  $("#signup").style.display = mode === "signup" ? "" : "none"; $("#loginbox").style.display = mode === "login" ? "" : "none";
+  $("#tl").className = mode === "login" ? "on" : ""; $("#ts").className = mode === "signup" ? "on" : "";
+  $("#rc").className = role === "customer" ? "on" : ""; $("#rw").className = role === "worker" ? "on" : "";
+  $("#agew").style.display = role === "worker" ? "" : "none";
+}
+$("#tl").onclick = () => { mode = "login"; draw(); }; $("#ts").onclick = () => { mode = "signup"; draw(); };
+$("#rc").onclick = () => { role = "customer"; draw(); }; $("#rw").onclick = () => { role = "worker"; draw(); };
+if (q.get("mode") === "login") mode = "login"; draw();
+waitUser().then(async u => { if (u) { const p = await getProfile(u.uid).catch(() => null); location.replace(homeFor(u, p)); } });
+$("#go1").onclick = async () => {
+  const name = $("#n").value.trim(), phone = $("#p").value.replace(/\s/g, ""), email = $("#e").value.trim().toLowerCase(), password = $("#pw").value, err = $("#err1");
+  err.textContent = "";
+  if (name.length < 2) return err.textContent = "Enter your full name.";
+  if (!/^(07|01)\d{8}$/.test(phone)) return err.textContent = "Enter a valid phone number like 0712345678.";
+  if (!email) return err.textContent = "Enter your email.";
+  if (role === "worker" && !$("#age").checked) return err.textContent = "Workers must be 18 or older.";
+  $("#go1").disabled = true;
+  try { const u = await register({ email, password, name, phone, role, ref: (q.get("ref") || "").toUpperCase().slice(0, 12) }); location.replace(homeFor(u, { role })); }
+  catch (e) { console.error(e); err.textContent = friendly(e); $("#go1").disabled = false; }
+};
+$("#go2").onclick = async () => {
+  const err = $("#err2"); err.textContent = ""; $("#go2").disabled = true;
+  try { const u = await login($("#le").value.trim().toLowerCase(), $("#lp").value); const p = await getProfile(u.uid).catch(() => null); location.replace(homeFor(u, p)); }
+  catch (e) { console.error(e); err.textContent = friendly(e); $("#go2").disabled = false; }
+};
+</script>
+</body>
+</html>
