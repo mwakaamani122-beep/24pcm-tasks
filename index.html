@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>24PCM Tasks</title>
+<link rel="stylesheet" href="shared.css">
+</head>
+<body>
+<header><div class="logo">24<b>PCM</b> <span class="sub" style="font-weight:400;font-size:13px">Tasks</span></div></header>
+<div class="wrap">
+  <h1>Small tasks. Real pay.</h1>
+  <p class="sub">Get tasks done by real people, or earn money on your phone by completing them.</p>
+  <h2>Choose how you want to use 24PCM Tasks</h2>
+  <div class="card off"><div class="tile">🧾</div><div><b>I need tasks done</b><span class="sm">Place a task order and pay by M-Pesa</span></div><span class="badge">Soon</span></div>
+  <div class="card off"><div class="tile">💸</div><div><b>I want to earn</b><span class="sm">Join as a worker, do tasks, withdraw to M-Pesa</span></div><span class="badge">Soon</span></div>
+  <div class="card off"><div class="tile">🛠️</div><div><b>Admin</b><span class="sm">Approve workers, tasks and payments</span></div><span class="badge">Soon</span></div>
+  <div class="banner"><b>System check</b><p class="sub" style="margin:4px 0 10px">Confirms this site is connected to the new Firebase project and that its data is locked.</p>
+    <button id="chk">Run check</button> <span id="res" class="badge" style="margin-left:8px">not run</span></div>
+  <p class="sub" style="text-align:center;margin-top:26px">Powered by 24PCM</p>
+</div>
+<script type="module">
+import { db } from "./firebase.js";
+import { doc, getDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+const res = document.getElementById("res");
+const say = (t, c) => { res.textContent = t; res.className = "badge " + c; };
+document.getElementById("chk").onclick = async () => {
+  say("checking...", "gold");
+  try {
+    await getDoc(doc(db, "meta", "ping"));
+    say("Connected, but rules are OPEN. Fix the rules.", "bad");
+  } catch (e) {
+    if (e && e.code === "permission-denied") say("Connected. Data is locked.", "ok");
+    else say("Cannot connect: " + ((e && e.code) || "check internet and config"), "bad");
+  }
+};
+</script>
+</body>
+</html>
