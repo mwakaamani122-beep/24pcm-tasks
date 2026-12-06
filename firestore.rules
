@@ -1,0 +1,9 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Phase 1: everything is locked. Each later phase opens only what it needs.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
