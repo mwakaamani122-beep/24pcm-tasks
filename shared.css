@@ -22,3 +22,9 @@ label{font-size:12px;color:var(--mut)}
 .banner{background:linear-gradient(135deg,#16305a,#1b2540);border:1px solid var(--line);border-radius:16px;padding:16px;margin:14px 0}
 .note{background:#2a2410;border:1px solid var(--gold);color:var(--gold);border-radius:10px;padding:10px 12px;font-size:13px;margin:10px 0}
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--card);border:1px solid var(--line);padding:10px 16px;border-radius:10px;z-index:50}
+.tabs{display:flex;gap:6px;margin-bottom:14px}.tabs button{flex:1;background:transparent;border:1px solid var(--line);color:var(--tx)}.tabs button.on{background:var(--blue);border-color:var(--blue)}
+.roles{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}.roles button{background:var(--card);border:1px solid var(--line);color:var(--tx);padding:14px 8px}.roles button.on{border-color:var(--gold);color:var(--gold)}
+.err{color:var(--bad);font-size:13px;min-height:18px;margin-bottom:8px}
+.chk{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--mut);margin-bottom:10px}.chk input{width:18px;height:18px;margin:0}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line)}th{color:var(--mut)}.tablewrap{overflow-x:auto}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px;margin:14px 0}.stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}.stat b{font-size:24px;display:block}
