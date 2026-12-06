@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>24PCM Tasks - Admin</title>
+<link rel="stylesheet" href="shared.css">
+</head>
+<body>
+<header><div class="logo">24<b>PCM</b> <span class="sub" style="font-weight:400;font-size:13px">Admin</span></div><button class="alt" id="lo" style="display:none">Log out</button></header>
+<div class="wrap" id="app"><p class="sub">Loading...</p></div>
+<script type="module">
+import { db } from "./firebase.js";
+import { ADMIN_EMAIL, waitUser, login, createAdminAccount, logout, friendly, esc, $ } from "./auth.js";
+import { collection, getDocs } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+$("#lo").onclick = logout;
+function loginView(){
+  $("#app").innerHTML = `<h1>Admin</h1><label>Admin email</label><input id="e" type="email" value="${ADMIN_EMAIL}"><label>Password</label><input id="p" type="password">
+    <p class="err" id="er"></p><button class="gold" id="go" style="width:100%">Log in</button>
+    <p class="sub" style="margin-top:14px;text-align:center">First time? <a href="#" id="mk">Create the admin account</a></p>`;
+  const run = fn => async e => { e.preventDefault && e.preventDefault(); $("#er").textContent = ""; try { await fn($("#e").value.trim().toLowerCase(), $("#p").value); location.reload(); } catch (x) { console.error(x); $("#er").textContent = friendly(x); } };
+  $("#go").onclick = run(login); $("#mk").onclick = run((e, p) => { if (e !== ADMIN_EMAIL) throw { code: "x-not-admin" }; return createAdminAccount(e, p); });
+}
+async function dash(){
+  $("#lo").style.display = "";
+  let docs = [];
+  try { docs = (await getDocs(collection(db, "users"))).docs.map(d => ({ id: d.id, ...d.data() })); } catch (e) { console.error(e); $("#app").innerHTML = `<div class="note">${esc(friendly(e))}</div>`; return; }
+  const n = r => docs.filter(u => u.role === r).length;
+  $("#app").innerHTML = `<h1>Admin</h1><div class="stats"><div class="stat"><b>${docs.length}</b>Users</div><div class="stat"><b>${n("customer")}</b>Customers</div><div class="stat"><b>${n("worker")}</b>Workers</div>
+    <div class="stat"><b>${docs.filter(u => u.status === "pending").length}</b>Pending</div></div>
+    <div class="tablewrap"><table><tr><th>Name</th><th>Role</th><th>Status</th><th>Phone</th><th>Email</th></tr>
+    ${docs.map(u => `<tr><td>${esc(u.name)}</td><td>${esc(u.role)}</td><td>${esc(u.status)}</td><td>${esc(u.phone)}</td><td>${esc(u.email)}</td></tr>`).join("") || `<tr><td colspan="5">No users yet.</td></tr>`}</table></div>`;
+}
+const u = await waitUser();
+if (!u) loginView();
+else if (u.email !== ADMIN_EMAIL) { $("#lo").style.display = ""; $("#app").innerHTML = `<div class="note">This account is not the admin account.</div>`; }
+else dash();
+</script>
+</body>
+</html>
