@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>24PCM Tasks - Customer</title>
+<link rel="stylesheet" href="shared.css">
+</head>
+<body>
+<header><div class="logo">24<b>PCM</b> <span class="sub" style="font-weight:400;font-size:13px">Customer</span></div><button class="alt" id="lo">Log out</button></header>
+<div class="wrap" id="app"><p class="sub">Loading...</p></div>
+<script type="module">
+import { boot, logout, esc, $ } from "./auth.js";
+$("#lo").onclick = logout;
+const s = await boot("customer");
+if (s) $("#app").innerHTML = `<h1>Hello, ${esc(s.profile.name)}</h1><p class="sub">Your customer account is ready.</p>
+  <div class="banner"><b>Task orders are coming soon</b><p class="sub" style="margin-top:4px">You will place a task request here, pay by M-Pesa and paste the code.</p></div>`;
+</script>
+</body>
+</html>
