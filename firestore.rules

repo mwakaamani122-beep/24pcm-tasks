@@ -3,6 +3,7 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     function signedIn() { return request.auth != null; }
+    function userDoc(uid) { return get(/databases/$(database)/documents/users/$(uid)).data; }
     function isAdmin() { return signedIn() && request.auth.token.email == 'mwakaamani122@gmail.com'; }
 
     // Phase 2: user profiles
@@ -47,6 +48,39 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Phase 6: accepting tasks (assignments, spots and the daily limit move together in one transaction)
+    function dayKey() { return string(request.time.year()) + '-' + string(request.time.month()) + '-' + string(request.time.day()); }
+    function dailyLimit(uid) {
+      return (exists(/databases/$(database)/documents/memberships/$(uid)) && get(/databases/$(database)/documents/memberships/$(uid)).data.until > request.time) ? 100000
+        : (exists(/databases/$(database)/documents/platformSettings/main) ? get(/databases/$(database)/documents/platformSettings/main).data.freeDailyTasks : 3);
+    }
+    match /memberships/{uid} { allow read: if signedIn() && (request.auth.uid == uid || isAdmin()); allow write: if isAdmin(); }
+    match /dailyCounts/{cid} {
+      allow read: if signedIn() && (cid.matches(request.auth.uid + '_.*') || isAdmin());
+      allow create: if signedIn() && cid == request.auth.uid + '_' + dayKey()
+        && request.resource.data.keys().hasOnly(['workerId','count']) && request.resource.data.workerId == request.auth.uid && request.resource.data.count == 1;
+      allow update: if signedIn() && cid == request.auth.uid + '_' + dayKey()
+        && request.resource.data.keys().hasOnly(['workerId','count']) && request.resource.data.workerId == request.auth.uid
+        && request.resource.data.count == resource.data.count + 1;
+    }
+    match /taskAssignments/{aid} {
+      allow read: if signedIn() && (resource.data.workerId == request.auth.uid || isAdmin());
+      allow create: if signedIn() && aid == request.resource.data.taskId + '_' + request.auth.uid
+        && request.resource.data.keys().hasOnly(['taskId','workerId','status','title','reward','holdHours','acceptedAt'])
+        && request.resource.data.workerId == request.auth.uid && request.resource.data.status == 'accepted'
+        && userDoc(request.auth.uid).role == 'worker' && userDoc(request.auth.uid).status == 'active'
+        && get(/databases/$(database)/documents/tasks/$(request.resource.data.taskId)).data.status == 'published'
+        && get(/databases/$(database)/documents/tasks/$(request.resource.data.taskId)).data.positionsTaken < get(/databases/$(database)/documents/tasks/$(request.resource.data.taskId)).data.positions
+        && request.resource.data.title == get(/databases/$(database)/documents/tasks/$(request.resource.data.taskId)).data.title
+        && request.resource.data.reward == get(/databases/$(database)/documents/tasks/$(request.resource.data.taskId)).data.reward
+        && request.resource.data.holdHours == get(/databases/$(database)/documents/tasks/$(request.resource.data.taskId)).data.holdHours
+        && getAfter(/databases/$(database)/documents/tasks/$(request.resource.data.taskId)).data.positionsTaken == get(/databases/$(database)/documents/tasks/$(request.resource.data.taskId)).data.positionsTaken + 1
+        && getAfter(/databases/$(database)/documents/dailyCounts/$(request.auth.uid + '_' + dayKey())).data.count
+           == (exists(/databases/$(database)/documents/dailyCounts/$(request.auth.uid + '_' + dayKey())) ? get(/databases/$(database)/documents/dailyCounts/$(request.auth.uid + '_' + dayKey())).data.count : 0) + 1
+        && getAfter(/databases/$(database)/documents/dailyCounts/$(request.auth.uid + '_' + dayKey())).data.count <= dailyLimit(request.auth.uid);
+      allow update: if isAdmin();
+    }
+
     // Phase 5: settings, categories and tasks
     match /platformSettings/{id} { allow read: if signedIn(); allow write: if isAdmin(); }
     match /categories/{id} { allow read: if signedIn(); allow write: if isAdmin(); }
@@ -54,7 +88,13 @@ service cloud.firestore {
       allow read: if isAdmin() || (signedIn() && resource.data.status == 'published'
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'worker'
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active');
-      allow create, update: if isAdmin();
+      allow create: if isAdmin();
+      allow update: if isAdmin() || (signedIn() && resource.data.status == 'published'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['positionsTaken'])
+        && request.resource.data.positionsTaken == resource.data.positionsTaken + 1
+        && request.resource.data.positionsTaken <= resource.data.positions
+        && !exists(/databases/$(database)/documents/taskAssignments/$(id + '_' + request.auth.uid))
+        && getAfter(/databases/$(database)/documents/taskAssignments/$(id + '_' + request.auth.uid)).data.status == 'accepted');
       allow delete: if isAdmin() && resource.data.status == 'draft';
     }
 
