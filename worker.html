@@ -12,16 +12,47 @@
 <script type="module">
 import { db } from "./firebase.js";
 import { boot, logout, friendly, toast, esc, $ } from "./auth.js";
-import { doc, getDoc, setDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { doc, getDoc, setDoc, updateDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 $("#lo").onclick = logout;
 const SKILLS = ["Social media", "Surveys", "Sign-ups", "App testing", "Data entry", "Writing", "Design", "Translation"];
 const s = await boot("worker");
+
+let tab = "tasks";
+const NAV = [["tasks", "📋", "Tasks"], ["work", "✅", "My work"], ["wallet", "💰", "Wallet"], ["me", "👤", "Profile"]];
+const kes = n => "KES " + Number(n || 0).toLocaleString();
+function shell(){
+  const p = s.profile, link = location.origin + location.pathname.replace(/[^/]*$/, "") + "join.html?role=worker&ref=" + p.referralCode;
+  const pane = {
+    tasks: () => `<h1>Available tasks</h1><p class="sub">Free plan: up to 3 tasks a day.</p><div class="banner"><b>No tasks yet</b><p class="sub" style="margin-top:4px">New tasks will appear here. Check back soon.</p></div>`,
+    work: () => `<h1>My work</h1><div class="banner"><b>Nothing here yet</b><p class="sub" style="margin-top:4px">Tasks you accept and submit will show here with their status.</p></div>`,
+    wallet: () => `<h1>Wallet</h1><div class="stats"><div class="stat"><b>${kes(0)}</b>Available</div><div class="stat"><b>${kes(0)}</b>Pending</div><div class="stat"><b>${kes(0)}</b>Withdrawn</div></div>
+      <button class="gold" style="width:100%" disabled>Withdraw (minimum KES 5)</button><p class="sub" style="margin-top:10px">Withdrawals open in a later update. Pending money becomes available after the hold period.</p>`,
+    me: () => `<h1>Profile</h1><label>Name</label><input id="pn" value="${esc(p.name)}"><label>Phone</label><input id="pp" value="${esc(p.phone)}"><label>Email</label><input value="${esc(p.email)}" disabled>
+      <p class="err" id="pe"></p><button class="gold" id="ps" style="width:100%">Save changes</button>
+      <h2>Invite friends</h2><p class="sub">Your referral code: <b style="color:var(--gold)">${esc(p.referralCode)}</b></p>
+      <div class="row" style="display:flex;gap:8px;margin-top:8px"><button class="alt" id="cp">Copy link</button><button id="wa">Share on WhatsApp</button></div>
+      <h2>Plan</h2><div class="wcard"><b>Free</b><p>3 tasks a day. Members get unlimited tasks.</p></div>`
+  };
+  $("#app").innerHTML = pane[tab]() + `<nav class="bnav">${NAV.map(([k, i, l]) => `<button data-n="${k}" class="${tab === k ? "on" : ""}"><span>${i}</span>${l}</button>`).join("")}</nav>`;
+  document.querySelectorAll("[data-n]").forEach(b => b.onclick = () => { tab = b.dataset.n; shell(); window.scrollTo(0, 0); });
+  if (tab === "me") {
+    $("#ps").onclick = async () => {
+      const name = $("#pn").value.trim(), phone = $("#pp").value.replace(/\s/g, ""); $("#pe").textContent = "";
+      if (name.length < 2) return $("#pe").textContent = "Enter your name.";
+      if (!/^(07|01)\d{8}$/.test(phone)) return $("#pe").textContent = "Enter a valid phone number.";
+      try { await updateDoc(doc(db, "users", s.user.uid), { name, phone }); p.name = name; p.phone = phone; toast("Saved"); }
+      catch (e) { console.error(e); $("#pe").textContent = friendly(e); }
+    };
+    $("#cp").onclick = () => { navigator.clipboard && navigator.clipboard.writeText(link).then(() => toast("Link copied"), () => toast(link)); };
+    $("#wa").onclick = () => window.open("https://wa.me/?text=" + encodeURIComponent("Earn money on your phone with 24PCM Tasks. Join here: " + link), "_blank");
+  }
+}
 async function show(){
   const p = s.profile, st = p.status;
   let ap = null;
   try { const d = await getDoc(doc(db, "workerApplications", s.user.uid)); ap = d.exists() ? d.data() : null; } catch (e) { console.error(e); }
   const head = `<h1>Hello, ${esc(p.name)}</h1>`;
-  if (st === "active") return $("#app").innerHTML = head + `<div class="note" style="border-color:var(--ok);color:var(--ok)">You are approved.</div><div class="banner"><b>Tasks are coming soon</b><p class="sub" style="margin-top:4px">Available tasks will show here.</p></div>`;
+  if (st === "active") return shell();
   if (st === "rejected") return $("#app").innerHTML = head + `<div class="note">Your application was not approved.${ap && ap.reviewNote ? " Reason: " + esc(ap.reviewNote) : ""} Contact 24PCM on WhatsApp if you think this is a mistake.</div>`;
   if (st === "suspended") return $("#app").innerHTML = head + `<div class="note">Your account is suspended.${ap && ap.reviewNote ? " Reason: " + esc(ap.reviewNote) : ""} Contact 24PCM on WhatsApp.</div>`;
   if (ap) return $("#app").innerHTML = head + `<div class="note">Your application is waiting for approval by 24PCM. You will see tasks here once you are approved.</div>
