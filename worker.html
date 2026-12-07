@@ -12,7 +12,7 @@
 <script type="module">
 import { db } from "./firebase.js";
 import { boot, logout, friendly, toast, esc, $ } from "./auth.js";
-import { collection, query, where, getDocs, doc, getDoc, setDoc, updateDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { collection, query, where, getDocs, doc, getDoc, setDoc, updateDoc, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 $("#lo").onclick = logout;
 const SKILLS = ["Social media", "Surveys", "Sign-ups", "App testing", "Data entry", "Writing", "Design", "Translation"];
 const s = await boot("worker");
@@ -24,7 +24,7 @@ function shell(){
   const p = s.profile, link = location.origin + location.pathname.replace(/[^/]*$/, "") + "join.html?role=worker&ref=" + p.referralCode;
   const pane = {
     tasks: () => `<h1>Available tasks</h1><p class="sub">Free plan: up to 3 tasks a day.</p><div id="tl"><p class="sub">Loading...</p></div>`,
-    work: () => `<h1>My work</h1><div class="banner"><b>Nothing here yet</b><p class="sub" style="margin-top:4px">Tasks you accept and submit will show here with their status.</p></div>`,
+    work: () => `<h1>My work</h1><div id="wl"><p class="sub">Loading...</p></div>`,
     wallet: () => `<h1>Wallet</h1><div class="stats"><div class="stat"><b>${kes(0)}</b>Available</div><div class="stat"><b>${kes(0)}</b>Pending</div><div class="stat"><b>${kes(0)}</b>Withdrawn</div></div>
       <button class="gold" style="width:100%" disabled>Withdraw (minimum KES 5)</button><p class="sub" style="margin-top:10px">Withdrawals open in a later update. Pending money becomes available after the hold period.</p>`,
     me: () => `<h1>Profile</h1><label>Name</label><input id="pn" value="${esc(p.name)}"><label>Phone</label><input id="pp" value="${esc(p.phone)}"><label>Email</label><input value="${esc(p.email)}" disabled>
@@ -36,6 +36,7 @@ function shell(){
   $("#app").innerHTML = pane[tab]() + `<nav class="bnav">${NAV.map(([k, i, l]) => `<button data-n="${k}" class="${tab === k ? "on" : ""}"><span>${i}</span>${l}</button>`).join("")}</nav>`;
   document.querySelectorAll("[data-n]").forEach(b => b.onclick = () => { tab = b.dataset.n; shell(); window.scrollTo(0, 0); });
   if (tab === "tasks") loadTasks();
+  if (tab === "work") loadWork();
   if (tab === "me") {
     $("#ps").onclick = async () => {
       const name = $("#pn").value.trim(), phone = $("#pp").value.replace(/\s/g, ""); $("#pe").textContent = "";
@@ -56,15 +57,60 @@ function fmt(text){
   for (const l of lines) { if (/^\d+\s*[.)]\s*/.test(l)) ol += `<li>${esc(l.replace(/^\d+\s*[.)]\s*/, ""))}</li>`; else { flush(); out += `<p style="color:var(--tx);margin:6px 0">${esc(l)}</p>`; } }
   flush(); return out;
 }
+const DAY = () => { const d = new Date(); return d.getUTCFullYear() + "-" + (d.getUTCMonth() + 1) + "-" + d.getUTCDate(); };
 async function loadTasks(){
-  let list = [];
-  try { list = (await getDocs(query(collection(db, "tasks"), where("status", "==", "published")))).docs.map(d => ({ id: d.id, ...d.data() })).filter(t => (t.positionsTaken || 0) < t.positions); }
-  catch (e) { console.error(e); $("#tl").innerHTML = `<div class="note">${esc(friendly(e))}</div>`; return; }
-  $("#tl").innerHTML = list.map(t => `<div class="wcard"><div class="top"><b>${esc(t.emoji || "")} ${esc(t.title)}</b><span class="badge ok">${kes(t.reward)}</span></div>
+  let list = [], mine = new Set(), used = 0, limit = 3, member = false;
+  try {
+    const uid = s.user.uid;
+    const [ts, asg, ctr, set, mem] = await Promise.all([
+      getDocs(query(collection(db, "tasks"), where("status", "==", "published"))),
+      getDocs(query(collection(db, "taskAssignments"), where("workerId", "==", uid))),
+      getDoc(doc(db, "dailyCounts", uid + "_" + DAY())),
+      getDoc(doc(db, "platformSettings", "main")),
+      getDoc(doc(db, "memberships", uid)).catch(() => null)
+    ]);
+    asg.docs.forEach(d => mine.add(d.data().taskId));
+    used = ctr.exists() ? ctr.data().count : 0;
+    if (set.exists() && set.data().freeDailyTasks != null) limit = set.data().freeDailyTasks;
+    member = !!(mem && mem.exists && mem.exists() && mem.data().until && mem.data().until.toMillis && mem.data().until.toMillis() > Date.now());
+    list = ts.docs.map(d => ({ id: d.id, ...d.data() })).filter(t => (t.positionsTaken || 0) < t.positions && !mine.has(t.id));
+  } catch (e) { console.error(e); $("#tl").innerHTML = `<div class="note">${esc(friendly(e))}</div>`; return; }
+  const full = !member && used >= limit;
+  $("#tl").innerHTML = `<div class="note" style="border-color:var(--line);color:var(--mut)">${member ? "Member: no daily limit." : `Today: ${used} of ${limit} free tasks used.`}</div>` + (list.map(t => `<div class="wcard"><div class="top"><b>${esc(t.emoji || "")} ${esc(t.title)}</b><span class="badge ok">${kes(t.reward)}</span></div>
     <p>${esc(t.categoryName)} · ${t.positions - (t.positionsTaken || 0)} spots left${t.deadline ? " · until " + esc(t.deadline) : ""}</p>
     <details style="margin-top:8px"><summary class="sub" style="cursor:pointer">See details</summary>
-    <h2 style="font-size:14px;margin:10px 0 2px">What to do</h2>${fmt(t.instructions) || "<p>No extra instructions.</p>"}${t.link ? `<p style="margin:8px 0"><a href="${esc(t.link)}" target="_blank" rel="noopener">Open the link</a></p>` : ""}${t.evidenceRequired ? `<h2 style="font-size:14px;margin:10px 0 2px">Proof to upload</h2>${fmt(t.evidenceRequired)}` : ""}</details></div>`).join("")
-    || `<div class="banner"><b>No tasks yet</b><p class="sub" style="margin-top:4px">New tasks will appear here. Check back soon.</p></div>`;
+    <h2 style="font-size:14px;margin:10px 0 2px">What to do</h2>${fmt(t.instructions) || "<p>No extra instructions.</p>"}${t.link ? `<p style="margin:8px 0"><a href="${esc(t.link)}" target="_blank" rel="noopener">Open the link</a></p>` : ""}${t.evidenceRequired ? `<h2 style="font-size:14px;margin:10px 0 2px">Proof to upload</h2>${fmt(t.evidenceRequired)}` : ""}</details>
+    <div class="row"><button class="gold" data-acc="${t.id}" ${full ? "disabled" : ""}>${full ? "Daily limit reached" : "Accept task"}</button></div></div>`).join("")
+    || `<div class="banner"><b>No tasks right now</b><p class="sub" style="margin-top:4px">New tasks will appear here. Check back soon.</p></div>`);
+  document.querySelectorAll("[data-acc]").forEach(b => b.onclick = () => accept(list.find(x => x.id === b.dataset.acc), b));
+}
+async function accept(t, btn){
+  if (!t || !confirm("Accept this task? You must finish and send proof.")) return;
+  btn.disabled = true; const uid = s.user.uid;
+  const tref = doc(db, "tasks", t.id), aref = doc(db, "taskAssignments", t.id + "_" + uid), cref = doc(db, "dailyCounts", uid + "_" + DAY());
+  try {
+    await runTransaction(db, async tx => {
+      const [ts, as, cs] = await Promise.all([tx.get(tref), tx.get(aref), tx.get(cref)]);
+      if (as.exists()) throw { code: "x-already" };
+      const T = ts.data();
+      if (!ts.exists() || T.status !== "published" || (T.positionsTaken || 0) >= T.positions) throw { code: "x-full" };
+      tx.set(aref, { taskId: t.id, workerId: uid, status: "accepted", title: T.title, reward: T.reward, holdHours: T.holdHours, acceptedAt: serverTimestamp() });
+      tx.update(tref, { positionsTaken: (T.positionsTaken || 0) + 1 });
+      tx.set(cref, { workerId: uid, count: (cs.exists() ? cs.data().count : 0) + 1 });
+    });
+    toast("Task accepted. See it under My work."); loadTasks();
+  } catch (e) {
+    console.error(e);
+    toast(e.code === "x-already" ? "You already accepted this task." : e.code === "x-full" ? "Sorry, this task just filled up." : e.code === "permission-denied" ? "Not allowed. The task may be full or your daily limit is used." : friendly(e));
+    loadTasks();
+  }
+}
+async function loadWork(){
+  let list = [];
+  try { list = (await getDocs(query(collection(db, "taskAssignments"), where("workerId", "==", s.user.uid)))).docs.map(d => ({ id: d.id, ...d.data() })); }
+  catch (e) { console.error(e); $("#wl").innerHTML = `<div class="note">${esc(friendly(e))}</div>`; return; }
+  $("#wl").innerHTML = list.map(a => `<div class="wcard"><div class="top"><b>${esc(a.title)}</b><span class="badge gold">${esc(a.status)}</span></div><p>Reward ${kes(a.reward)}</p><p>Next: upload your proof (coming in the next update).</p></div>`).join("")
+    || `<div class="banner"><b>Nothing here yet</b><p class="sub" style="margin-top:4px">Tasks you accept will show here with their status.</p></div>`;
 }
 async function show(){
   const p = s.profile, st = p.status;
