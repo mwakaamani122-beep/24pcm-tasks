@@ -16,7 +16,7 @@ import { collection, getDocs, getDoc, doc, setDoc, updateDoc, deleteDoc, serverT
 $("#lo").onclick = logout;
 const DEF_SET = { commissionPct: 30, freeDailyTasks: 3, minWithdrawal: 5, referralReward: 5, feeDaily: 20, feeWeekly: 100, feeMonthly: 300 };
 const DEF_CATS = [["follow", "Follow or subscribe", "➕", 72], ["like", "Like or share", "👍", 72], ["comment", "Comment", "💬", 72], ["visit", "Visit a page or app", "🔗", 24], ["signup", "Sign-up", "📝", 24], ["survey", "Survey", "📋", 24]];
-let me = null, users = [], apps = {}, cats = [], tasks = [], settings = { ...DEF_SET }, view = "workers", filter = "pending", tfilter = "all", rfilter = "submitted", subs = [], ledger = [];
+let me = null, users = [], apps = {}, cats = [], tasks = [], settings = { ...DEF_SET }, view = "workers", filter = "pending", tfilter = "all", rfilter = "submitted", pfilter = "requested", subs = [], ledger = [];
 const num = v => Number(v) || 0;
 const reward = (b, c, n) => n > 0 ? Math.floor(num(b) * (100 - num(c)) / 100 / n * 100) / 100 : 0;
 const kes = n => { n = Math.round(num(n) * 100) / 100; return "KES " + (n % 1 ? n.toFixed(2) : n.toLocaleString()); };
@@ -46,10 +46,10 @@ async function setStatus(u, status, note){
 function shell(inner){
   $("#lo").style.display = "";
   const t = (k, l) => `<button data-v="${k}" class="${view === k ? "on" : ""}">${l}</button>`;
-  $("#app").innerHTML = `<div class="tabs">${t("workers", "Workers")}${t("reviews", "Reviews")}${t("money", "Money")}${t("tasks", "Tasks")}${t("settings", "Settings")}</div>${inner}`;
+  $("#app").innerHTML = `<div class="tabs">${t("workers", "Workers")}${t("reviews", "Reviews")}${t("money", "Money")}${t("payouts", "Payouts")}${t("tasks", "Tasks")}${t("settings", "Settings")}</div>${inner}`;
   document.querySelectorAll("[data-v]").forEach(b => b.onclick = () => { view = b.dataset.v; draw(); });
 }
-function draw(){ ({ workers: drawWorkers, reviews: drawReviews, money: drawMoney, tasks: drawTasks, settings: drawSettings })[view](); }
+function draw(){ ({ workers: drawWorkers, reviews: drawReviews, money: drawMoney, payouts: drawPayouts, tasks: drawTasks, settings: drawSettings })[view](); }
 
 /* ---------- Workers ---------- */
 function drawWorkers(){
@@ -194,6 +194,39 @@ async function drawMoney(){
     if (note.length < 3) return $("#m_e").textContent = "Enter a reason.";
     put("adj_" + Date.now() + "_" + $("#m_w").value.slice(0, 6), { workerId: $("#m_w").value, type: "adjustment", amount: Math.round(amt * 100) / 100, title: "", note, assignmentId: "", availableAtMs: 0 });
   };
+}
+
+/* ---------- Payouts (Phase 9) ---------- */
+async function drawPayouts(){
+  shell(`<p class="sub">Loading...</p>`);
+  let list = [], led = [];
+  try { [list, led] = await Promise.all([getDocs(query(collection(db, "withdrawals"), where("status", "==", pfilter))), getDocs(collection(db, "ledger"))]).then(r => r.map(x => x.docs.map(d => ({ id: d.id, ...d.data() })))); }
+  catch (e) { console.error(e); return shell(`<div class="note">${esc(friendly(e))}</div>`); }
+  const now = Date.now();
+  const bal = id => { const l = led.filter(e => e.workerId === id), late = new Set(l.filter(e => e.type === "earning" && (e.availableAtMs || 0) > now).map(e => e.assignmentId)); return Math.round(l.filter(e => (e.availableAtMs || 0) <= now && !(e.type === "reversal" && late.has(e.assignmentId))).reduce((x, e) => x + e.amount, 0) * 100) / 100; };
+  list.sort((x, y) => (y.createdAtMs || 0) - (x.createdAtMs || 0));
+  const tab = (k, l) => `<button data-pf="${k}" class="${pfilter === k ? "on" : ""}">${l}</button>`;
+  shell(`<div class="tabs">${tab("requested", "To pay")}${tab("paid", "Paid")}${tab("rejected", "Rejected")}</div>` + (list.map(x => { const b = bal(x.workerId);
+    return `<div class="wcard"><div class="top"><b>${esc(x.workerName)}</b><span class="badge ok">${kes(x.amount)}</span></div>
+      <p>Send to M-Pesa: <b style="color:var(--gold)">${esc(x.payoutNumber)}</b></p><p>Available balance: ${kes(b)}${b < x.amount ? ` <span style="color:var(--bad)">(less than the request: check before paying)</span>` : ""}</p>
+      <p class="sub">${new Date(x.createdAtMs || 0).toLocaleString()}${x.mpesaRef ? " · M-Pesa " + esc(x.mpesaRef) : ""}${x.note ? " · " + esc(x.note) : ""}</p>
+      ${x.status === "requested" ? `<div style="display:flex;gap:8px;margin-top:8px"><button class="gold" data-pd="${x.id}" style="flex:1">Mark as paid</button><button class="alt" data-pr="${x.id}" style="flex:1">Reject</button></div>` : ""}</div>`; }).join("")
+    || `<div class="banner"><b>Nothing here</b><p class="sub" style="margin-top:4px">No withdrawals in this list.</p></div>`));
+  document.querySelectorAll("[data-pf]").forEach(b => b.onclick = () => { pfilter = b.dataset.pf; drawPayouts(); });
+  const done = async (x, ok) => {
+    let ref = "", note = "";
+    if (ok) { if (bal(x.workerId) < x.amount) return toast("Balance is lower than the request."); ref = (prompt("After sending the money by M-Pesa, enter the M-Pesa code:") || "").trim().toUpperCase(); if (ref.length < 6) return toast("Enter the M-Pesa code."); }
+    else { note = (prompt("Reason for rejecting (the worker will see this):") || "").trim(); if (!note) return toast("A reason is needed."); }
+    try {
+      const b = writeBatch(db), t = Date.now();
+      b.update(doc(db, "withdrawals", x.id), { status: ok ? "paid" : "rejected", mpesaRef: ref, note, processedAtMs: t });
+      if (ok) b.set(doc(db, "ledger", "wd_" + x.id), { workerId: x.workerId, type: "withdrawal", amount: -x.amount, title: "", note: "M-Pesa " + ref, assignmentId: "", availableAtMs: 0, createdAtMs: t, createdBy: me.email });
+      b.set(doc(db, "withdrawLocks", x.workerId), { open: false, reqId: x.id });
+      await b.commit(); toast(ok ? "Marked as paid" : "Rejected"); drawPayouts();
+    } catch (e) { console.error(e); toast(friendly(e)); }
+  };
+  document.querySelectorAll("[data-pd]").forEach(b => b.onclick = () => done(list.find(x => x.id === b.dataset.pd), true));
+  document.querySelectorAll("[data-pr]").forEach(b => b.onclick = () => done(list.find(x => x.id === b.dataset.pr), false));
 }
 
 /* ---------- Settings ---------- */
