@@ -12,9 +12,15 @@
 <script type="module">
 import { db } from "./firebase.js";
 import { ADMIN_EMAIL, waitUser, login, createAdminAccount, logout, friendly, toast, esc, $ } from "./auth.js";
-import { collection, getDocs, doc, updateDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { collection, getDocs, getDoc, doc, setDoc, updateDoc, deleteDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 $("#lo").onclick = logout;
-let me = null, users = [], apps = {}, filter = "pending";
+const DEF_SET = { commissionPct: 30, freeDailyTasks: 3, minWithdrawal: 5, referralReward: 5, feeDaily: 20, feeWeekly: 100, feeMonthly: 300 };
+const DEF_CATS = [["follow", "Follow or subscribe", "➕", 72], ["like", "Like or share", "👍", 72], ["comment", "Comment", "💬", 72], ["visit", "Visit a page or app", "🔗", 24], ["signup", "Sign-up", "📝", 24], ["survey", "Survey", "📋", 24]];
+let me = null, users = [], apps = {}, cats = [], tasks = [], settings = { ...DEF_SET }, view = "workers", filter = "pending", tfilter = "all";
+const num = v => Number(v) || 0;
+const reward = (b, c, n) => n > 0 ? Math.floor(num(b) * (100 - num(c)) / 100 / n * 100) / 100 : 0;
+const kes = n => { n = Math.round(num(n) * 100) / 100; return "KES " + (n % 1 ? n.toFixed(2) : n.toLocaleString()); };
+
 function loginView(){
   $("#app").innerHTML = `<h1>Admin</h1><label>Admin email</label><input id="e" type="email" value="${ADMIN_EMAIL}"><label>Password</label><input id="p" type="password">
     <p class="err" id="er"></p><button class="gold" id="go" style="width:100%">Log in</button>
@@ -25,38 +31,126 @@ function loginView(){
 async function load(){
   users = (await getDocs(collection(db, "users"))).docs.map(d => ({ id: d.id, ...d.data() }));
   apps = {}; (await getDocs(collection(db, "workerApplications"))).docs.forEach(d => apps[d.id] = d.data());
+  cats = (await getDocs(collection(db, "categories"))).docs.map(d => ({ id: d.id, ...d.data() }));
+  tasks = (await getDocs(collection(db, "tasks"))).docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => String(b.createdAtMs || 0).localeCompare(String(a.createdAtMs || 0)));
+  const st = await getDoc(doc(db, "platformSettings", "main")); settings = { ...DEF_SET, ...(st.exists() ? st.data() : {}) };
 }
+const refresh = async () => { await load(); draw(); };
 async function setStatus(u, status, note){
   try {
     await updateDoc(doc(db, "users", u.id), { status });
     if (apps[u.id]) await updateDoc(doc(db, "workerApplications", u.id), { status: status === "active" ? "approved" : status, reviewNote: note || "", reviewedBy: me.email, reviewedAt: serverTimestamp() });
-    toast("Saved"); await load(); draw();
+    toast("Saved"); refresh();
   } catch (e) { console.error(e); toast(friendly(e)); }
 }
-function draw(){
+function shell(inner){
   $("#lo").style.display = "";
+  const t = (k, l) => `<button data-v="${k}" class="${view === k ? "on" : ""}">${l}</button>`;
+  $("#app").innerHTML = `<div class="tabs">${t("workers", "Workers")}${t("tasks", "Tasks")}${t("settings", "Settings")}</div>${inner}`;
+  document.querySelectorAll("[data-v]").forEach(b => b.onclick = () => { view = b.dataset.v; draw(); });
+}
+function draw(){ ({ workers: drawWorkers, tasks: drawTasks, settings: drawSettings })[view](); }
+
+/* ---------- Workers ---------- */
+function drawWorkers(){
   const workers = users.filter(u => u.role === "worker"), customers = users.filter(u => u.role === "customer");
   const cnt = st => workers.filter(w => w.status === st).length;
   const dup = {}; Object.entries(apps).forEach(([id, a]) => (dup[a.payoutNumber] = dup[a.payoutNumber] || []).push(id));
   const list = workers.filter(w => filter === "all" || w.status === filter);
   const tab = (k, l) => `<button data-f="${k}" class="${filter === k ? "on" : ""}">${l}</button>`;
-  $("#app").innerHTML = `<h1>Admin</h1>
-    <div class="stats"><div class="stat"><b>${users.length}</b>Users</div><div class="stat"><b>${customers.length}</b>Customers</div><div class="stat"><b>${workers.length}</b>Workers</div><div class="stat"><b>${cnt("pending")}</b>Pending</div></div>
-    <h2>Workers</h2><div class="tabs">${tab("pending", "Pending " + cnt("pending"))}${tab("active", "Approved " + cnt("active"))}${tab("rejected", "Rejected " + cnt("rejected"))}${tab("suspended", "Suspended " + cnt("suspended"))}${tab("all", "All")}</div>
+  shell(`<div class="stats"><div class="stat"><b>${users.length}</b>Users</div><div class="stat"><b>${customers.length}</b>Customers</div><div class="stat"><b>${workers.length}</b>Workers</div><div class="stat"><b>${cnt("pending")}</b>Pending</div></div>
+    <div class="tabs">${tab("pending", "Pending " + cnt("pending"))}${tab("active", "Approved " + cnt("active"))}${tab("rejected", "Rejected " + cnt("rejected"))}${tab("suspended", "Suspended " + cnt("suspended"))}${tab("all", "All")}</div>
     ${list.map(w => { const a = apps[w.id]; const same = a && dup[a.payoutNumber].length > 1 ? dup[a.payoutNumber].filter(i => i !== w.id).map(i => (users.find(x => x.id === i) || {}).name || i) : [];
       return `<div class="wcard"><div class="top"><b>${esc(w.name)}</b><span class="badge ${w.status === "active" ? "ok" : w.status === "pending" ? "gold" : "bad"}">${esc(w.status)}</span></div>
       <p>${esc(w.phone)} · ${esc(w.email)}</p>${a ? `<p>Skills: ${esc((a.skills || []).join(", "))}</p><p>Payout number: ${esc(a.payoutNumber)}</p>${a.about ? `<p>"${esc(a.about)}"</p>` : ""}` : `<p>No application sent yet.</p>`}
       ${same.length ? `<div class="warn">Same payout number as: ${esc(same.join(", "))}</div>` : ""}
       <div class="row">${w.status !== "active" ? `<button class="ok" data-a="active" data-u="${w.id}">Approve</button>` : ""}${w.status !== "rejected" && w.status !== "active" ? `<button class="bad" data-a="rejected" data-u="${w.id}">Reject</button>` : ""}${w.status === "active" ? `<button class="bad" data-a="suspended" data-u="${w.id}">Suspend</button>` : ""}</div></div>`; }).join("") || `<div class="note" style="border-color:var(--line);color:var(--mut)">No workers here.</div>`}
-    <h2>Customers</h2><div class="tablewrap"><table><tr><th>Name</th><th>Phone</th><th>Email</th></tr>${customers.map(u => `<tr><td>${esc(u.name)}</td><td>${esc(u.phone)}</td><td>${esc(u.email)}</td></tr>`).join("") || `<tr><td colspan="3">No customers yet.</td></tr>`}</table></div>`;
+    <h2>Customers</h2><div class="tablewrap"><table><tr><th>Name</th><th>Phone</th><th>Email</th></tr>${customers.map(u => `<tr><td>${esc(u.name)}</td><td>${esc(u.phone)}</td><td>${esc(u.email)}</td></tr>`).join("") || `<tr><td colspan="3">No customers yet.</td></tr>`}</table></div>`);
   document.querySelectorAll("[data-f]").forEach(b => b.onclick = () => { filter = b.dataset.f; draw(); });
   document.querySelectorAll("[data-a]").forEach(b => b.onclick = () => {
     const u = users.find(x => x.id === b.dataset.u), st = b.dataset.a; let note = "";
-    if (st !== "active") { note = prompt("Reason (the worker will see this):", "") ; if (note === null) return; }
+    if (st !== "active") { note = prompt("Reason (the worker will see this):", ""); if (note === null) return; }
     if (st === "active" && !confirm("Approve " + u.name + "?")) return;
     setStatus(u, st, note);
   });
 }
+
+/* ---------- Tasks ---------- */
+function drawTasks(){
+  const list = tasks.filter(t => tfilter === "all" || t.status === tfilter);
+  const tab = (k, l) => `<button data-tf="${k}" class="${tfilter === k ? "on" : ""}">${l}</button>`;
+  const n = s => tasks.filter(t => t.status === s).length;
+  shell(`<div class="row" style="display:flex;gap:8px;margin-bottom:12px"><button class="gold" id="nt" style="flex:1">+ New task</button></div>
+    ${cats.length ? "" : `<div class="note">No categories yet. Go to Settings and tap "Add default categories" first.</div>`}
+    <div class="tabs">${tab("all", "All")}${tab("draft", "Draft " + n("draft"))}${tab("published", "Live " + n("published"))}${tab("closed", "Closed " + n("closed"))}</div>
+    ${list.map(t => `<div class="wcard"><div class="top"><b>${esc(t.emoji || "")} ${esc(t.title)}</b><span class="badge ${t.status === "published" ? "ok" : t.status === "draft" ? "gold" : ""}">${esc(t.status)}</span></div>
+      <p>${esc(t.categoryName)} · ${t.positionsTaken || 0}/${t.positions} taken · budget ${kes(t.budget)} · worker gets ${kes(t.reward)} each (${t.commissionPct}% commission)</p>
+      <p>${t.fundedRef ? "Paid, M-Pesa code " + esc(t.fundedRef) : "Not funded yet"}${t.deadline ? " · deadline " + esc(t.deadline) : ""}</p>
+      <div class="row">${t.status === "draft" ? `<button class="ok" data-p="${t.id}">Publish</button><button class="alt" data-d="${t.id}">Delete</button>` : ""}${t.status === "published" ? `<button class="bad" data-c="${t.id}">Close</button>` : ""}</div></div>`).join("") || `<div class="note" style="border-color:var(--line);color:var(--mut)">No tasks here.</div>`}`);
+  document.querySelectorAll("[data-tf]").forEach(b => b.onclick = () => { tfilter = b.dataset.tf; draw(); });
+  $("#nt").onclick = taskForm;
+  document.querySelectorAll("[data-p]").forEach(b => b.onclick = async () => {
+    const t = tasks.find(x => x.id === b.dataset.p); let ref = t.fundedRef;
+    if (!ref) { ref = prompt("This task is not funded. Enter the customer's M-Pesa code to publish:", ""); if (!ref || !ref.trim()) return; ref = ref.trim().toUpperCase(); }
+    if (!confirm("Publish this task to workers?")) return;
+    try { await updateDoc(doc(db, "tasks", t.id), { status: "published", fundedRef: ref, publishedAt: serverTimestamp() }); toast("Published"); tfilter = "published"; refresh(); } catch (e) { console.error(e); toast(friendly(e)); }
+  });
+  document.querySelectorAll("[data-c]").forEach(b => b.onclick = async () => { if (!confirm("Close this task? Workers will no longer see it.")) return; try { await updateDoc(doc(db, "tasks", b.dataset.c), { status: "closed" }); refresh(); } catch (e) { toast(friendly(e)); } });
+  document.querySelectorAll("[data-d]").forEach(b => b.onclick = async () => { if (!confirm("Delete this draft?")) return; try { await deleteDoc(doc(db, "tasks", b.dataset.d)); refresh(); } catch (e) { toast(friendly(e)); } });
+}
+function taskForm(){
+  if (!cats.length) return toast("Add categories in Settings first");
+  $("#app").innerHTML = `<h1>New task</h1><label>Title</label><input id="t_t" placeholder="e.g. Follow our Facebook page">
+    <label>Category</label><select id="t_c">${cats.filter(c => c.active !== false).map(c => `<option value="${c.id}">${esc(c.emoji)} ${esc(c.name)}</option>`).join("")}</select>
+    <label>Instructions for the worker</label><textarea id="t_i" rows="3"></textarea>
+    <label>Link (optional)</label><input id="t_l" placeholder="https://...">
+    <label>Proof the worker must upload</label><textarea id="t_e" rows="2" placeholder="e.g. Screenshot of the page and the Following button"></textarea>
+    <label>Number of workers needed</label><input id="t_n" type="number" min="1" value="10">
+    <label>Customer budget (KES)</label><input id="t_b" type="number" min="1" value="30">
+    <label>Commission % (24PCM share)</label><input id="t_m" type="number" min="0" max="90" value="${settings.commissionPct}">
+    <p class="sub" id="pv"></p>
+    <label>Deadline (optional)</label><input id="t_d" type="date">
+    <label>Customer's M-Pesa code (needed to publish)</label><input id="t_f" placeholder="e.g. SHK7ABC123" style="text-transform:uppercase">
+    <p class="err" id="er"></p><div class="row" style="display:flex;gap:8px"><button class="gold" id="sv" style="flex:1">Save as draft</button><button class="alt" id="cn">Cancel</button></div>`;
+  const pv = () => { const r = reward($("#t_b").value, $("#t_m").value, num($("#t_n").value)); $("#pv").innerHTML = `Each worker earns <b style="color:var(--gold)">${kes(r)}</b>. 24PCM keeps ${kes(num($("#t_b").value) - r * num($("#t_n").value))}.`; };
+  ["t_b", "t_m", "t_n"].forEach(i => $("#" + i).oninput = pv); pv();
+  $("#cn").onclick = draw;
+  $("#sv").onclick = async () => {
+    const c = cats.find(x => x.id === $("#t_c").value), title = $("#t_t").value.trim(), n = Math.floor(num($("#t_n").value)), b = num($("#t_b").value), m = num($("#t_m").value), r = reward(b, m, n);
+    $("#er").textContent = "";
+    if (title.length < 3) return $("#er").textContent = "Enter a title.";
+    if (n < 1 || b < 1) return $("#er").textContent = "Workers and budget must be at least 1.";
+    if (m < 0 || m > 90) return $("#er").textContent = "Commission must be 0 to 90.";
+    if (r < 0.5) return $("#er").textContent = "Each worker would earn less than KES 0.50. Raise the budget or lower the number of workers.";
+    const data = { title, categoryId: c.id, categoryName: c.name, emoji: c.emoji, holdHours: c.holdHours, instructions: $("#t_i").value.trim(), link: $("#t_l").value.trim(), evidenceRequired: $("#t_e").value.trim(),
+      positions: n, positionsTaken: 0, budget: b, commissionPct: m, reward: r, deadline: $("#t_d").value, fundedRef: $("#t_f").value.trim().toUpperCase(), status: "draft", createdAtMs: Date.now(), createdAt: serverTimestamp() };
+    try { await setDoc(doc(collection(db, "tasks")), data); toast("Draft saved"); tfilter = "draft"; refresh(); } catch (e) { console.error(e); $("#er").textContent = friendly(e); }
+  };
+}
+
+/* ---------- Settings ---------- */
+function drawSettings(){
+  const f = (k, l) => `<label>${l}</label><input id="s_${k}" type="number" min="0" value="${settings[k]}">`;
+  shell(`<h2 style="margin-top:0">Platform settings</h2>${f("commissionPct", "Default commission % (24PCM share)")}${f("freeDailyTasks", "Free tasks per day")}${f("minWithdrawal", "Minimum withdrawal (KES)")}${f("referralReward", "Referral reward (KES)")}
+    ${f("feeDaily", "Daily membership (KES)")}${f("feeWeekly", "Weekly membership (KES)")}${f("feeMonthly", "Monthly membership (KES)")}
+    <button class="gold" id="ss" style="width:100%">Save settings</button>
+    <h2>Categories</h2>${cats.map(c => `<div class="wcard"><div class="top"><b>${esc(c.emoji)} ${esc(c.name)}</b><span class="badge">hold ${c.holdHours}h</span></div></div>`).join("") || `<p class="sub">None yet.</p>`}
+    ${cats.length ? "" : `<button id="dc" style="margin-bottom:12px">Add default categories</button>`}
+    <h2>Add a category</h2><label>Name</label><input id="c_n"><label>Emoji</label><input id="c_e" value="⭐"><label>Hold before money is released (hours)</label><input id="c_h" type="number" value="24">
+    <button class="alt" id="ac">Add category</button>`);
+  $("#ss").onclick = async () => {
+    const d = {}; Object.keys(DEF_SET).forEach(k => d[k] = num($("#s_" + k).value));
+    if (d.commissionPct > 90) return toast("Commission is too high");
+    try { await setDoc(doc(db, "platformSettings", "main"), d); settings = { ...settings, ...d }; toast("Saved"); } catch (e) { console.error(e); toast(friendly(e)); }
+  };
+  const dc = $("#dc"); if (dc) dc.onclick = async () => { try { for (const [id, name, emoji, h] of DEF_CATS) await setDoc(doc(db, "categories", id), { name, emoji, holdHours: h, active: true }); toast("Added"); refresh(); } catch (e) { console.error(e); toast(friendly(e)); } };
+  $("#ac").onclick = async () => {
+    const name = $("#c_n").value.trim(); if (name.length < 2) return toast("Enter a name");
+    const id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) || "cat" + Date.now();
+    try { await setDoc(doc(db, "categories", id), { name, emoji: $("#c_e").value.trim() || "⭐", holdHours: num($("#c_h").value), active: true }); toast("Added"); refresh(); } catch (e) { console.error(e); toast(friendly(e)); }
+  };
+}
+
 me = await waitUser();
 if (!me) loginView();
 else if (me.email !== ADMIN_EMAIL) { $("#lo").style.display = ""; $("#app").innerHTML = `<div class="note">This account is not the admin account.</div>`; }
