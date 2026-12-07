@@ -48,36 +48,41 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Phase 6: accepting tasks (assignments, spots and the daily limit move together in one transaction)
+    // Phase 6: accepting tasks. The assignment, the task's spot count and the worker's daily counter
+    // are written together in one transaction, and each rule checks its own part.
     function dayKey() { return string(request.time.year()) + '-' + string(request.time.month()) + '-' + string(request.time.day()); }
     function dailyLimit(uid) {
       return (exists(/databases/$(database)/documents/memberships/$(uid)) && get(/databases/$(database)/documents/memberships/$(uid)).data.until > request.time) ? 100000
         : (exists(/databases/$(database)/documents/platformSettings/main) ? get(/databases/$(database)/documents/platformSettings/main).data.freeDailyTasks : 3);
     }
+    function countBefore(p) { return exists(p) ? get(p).data.count : 0; }
+    function acceptOk(aid, d, u, t, tAfter, cBefore, cAfter) {
+      return d.keys().hasOnly(['taskId','workerId','status','title','reward','holdHours','acceptedAt'])
+        && aid == d.taskId + '_' + request.auth.uid
+        && d.workerId == request.auth.uid && d.status == 'accepted'
+        && u.role == 'worker' && u.status == 'active'
+        && t.status == 'published' && t.positionsTaken < t.positions
+        && d.title == t.title && d.reward == t.reward && d.holdHours == t.holdHours
+        && tAfter.positionsTaken == t.positionsTaken + 1
+        && cAfter.count == cBefore + 1;
+    }
     match /memberships/{uid} { allow read: if signedIn() && (request.auth.uid == uid || isAdmin()); allow write: if isAdmin(); }
     match /dailyCounts/{cid} {
       allow read: if signedIn() && (cid.matches(request.auth.uid + '_.*') || isAdmin());
       allow create: if signedIn() && cid == request.auth.uid + '_' + dayKey()
-        && request.resource.data.keys().hasOnly(['workerId','count']) && request.resource.data.workerId == request.auth.uid && request.resource.data.count == 1;
+        && request.resource.data.keys().hasOnly(['workerId','count']) && request.resource.data.workerId == request.auth.uid
+        && request.resource.data.count == 1 && request.resource.data.count <= dailyLimit(request.auth.uid);
       allow update: if signedIn() && cid == request.auth.uid + '_' + dayKey()
         && request.resource.data.keys().hasOnly(['workerId','count']) && request.resource.data.workerId == request.auth.uid
-        && request.resource.data.count == resource.data.count + 1;
+        && request.resource.data.count == resource.data.count + 1 && request.resource.data.count <= dailyLimit(request.auth.uid);
     }
     match /taskAssignments/{aid} {
       allow read: if signedIn() && (resource.data.workerId == request.auth.uid || isAdmin());
-      allow create: if signedIn() && aid == request.resource.data.taskId + '_' + request.auth.uid
-        && request.resource.data.keys().hasOnly(['taskId','workerId','status','title','reward','holdHours','acceptedAt'])
-        && request.resource.data.workerId == request.auth.uid && request.resource.data.status == 'accepted'
-        && userDoc(request.auth.uid).role == 'worker' && userDoc(request.auth.uid).status == 'active'
-        && get(/databases/$(database)/documents/tasks/$(request.resource.data.taskId)).data.status == 'published'
-        && get(/databases/$(database)/documents/tasks/$(request.resource.data.taskId)).data.positionsTaken < get(/databases/$(database)/documents/tasks/$(request.resource.data.taskId)).data.positions
-        && request.resource.data.title == get(/databases/$(database)/documents/tasks/$(request.resource.data.taskId)).data.title
-        && request.resource.data.reward == get(/databases/$(database)/documents/tasks/$(request.resource.data.taskId)).data.reward
-        && request.resource.data.holdHours == get(/databases/$(database)/documents/tasks/$(request.resource.data.taskId)).data.holdHours
-        && getAfter(/databases/$(database)/documents/tasks/$(request.resource.data.taskId)).data.positionsTaken == get(/databases/$(database)/documents/tasks/$(request.resource.data.taskId)).data.positionsTaken + 1
-        && getAfter(/databases/$(database)/documents/dailyCounts/$(request.auth.uid + '_' + dayKey())).data.count
-           == (exists(/databases/$(database)/documents/dailyCounts/$(request.auth.uid + '_' + dayKey())) ? get(/databases/$(database)/documents/dailyCounts/$(request.auth.uid + '_' + dayKey())).data.count : 0) + 1
-        && getAfter(/databases/$(database)/documents/dailyCounts/$(request.auth.uid + '_' + dayKey())).data.count <= dailyLimit(request.auth.uid);
+      allow create: if signedIn() && acceptOk(aid, request.resource.data, userDoc(request.auth.uid),
+        get(/databases/$(database)/documents/tasks/$(request.resource.data.taskId)).data,
+        getAfter(/databases/$(database)/documents/tasks/$(request.resource.data.taskId)).data,
+        countBefore(/databases/$(database)/documents/dailyCounts/$(request.auth.uid + '_' + dayKey())),
+        getAfter(/databases/$(database)/documents/dailyCounts/$(request.auth.uid + '_' + dayKey())).data);
       allow update: if isAdmin();
     }
 
