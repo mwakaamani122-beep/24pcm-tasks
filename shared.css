@@ -28,3 +28,8 @@ label{font-size:12px;color:var(--mut)}
 .chk{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--mut);margin-bottom:10px}.chk input{width:18px;height:18px;margin:0}
 table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line)}th{color:var(--mut)}.tablewrap{overflow-x:auto}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px;margin:14px 0}.stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}.stat b{font-size:24px;display:block}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}.chips button{background:transparent;border:1px solid var(--line);color:var(--tx);border-radius:99px;padding:7px 14px}.chips button.on{background:#1d3a66;border-color:var(--blue);color:#cfe1ff}
+.wcard{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}.wcard .top{display:flex;justify-content:space-between;gap:8px;align-items:center}
+.wcard p{font-size:13px;color:var(--mut);margin-top:4px}.wcard .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+button.ok{background:var(--ok);color:#06240f;font-weight:700}button.bad{background:var(--bad)}
+.warn{color:var(--gold);font-size:12px;margin-top:6px}
