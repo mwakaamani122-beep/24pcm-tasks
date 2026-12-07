@@ -12,7 +12,7 @@
 <script type="module">
 import { db } from "./firebase.js";
 import { boot, logout, friendly, toast, esc, $ } from "./auth.js";
-import { collection, query, where, getDocs, doc, getDoc, setDoc, updateDoc, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { collection, query, where, getDocs, doc, getDoc, setDoc, updateDoc, runTransaction, writeBatch, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 $("#lo").onclick = logout;
 const SKILLS = ["Social media", "Surveys", "Sign-ups", "App testing", "Data entry", "Writing", "Design", "Translation"];
 const s = await boot("worker");
@@ -105,12 +105,63 @@ async function accept(t, btn){
     loadTasks();
   }
 }
+const LABEL = { accepted: ["In progress", "gold"], submitted: ["Waiting for review", ""], approved: ["Approved", "ok"], rejected: ["Rejected", "bad"] };
 async function loadWork(){
   let list = [];
   try { list = (await getDocs(query(collection(db, "taskAssignments"), where("workerId", "==", s.user.uid)))).docs.map(d => ({ id: d.id, ...d.data() })); }
   catch (e) { console.error(e); $("#wl").innerHTML = `<div class="note">${esc(friendly(e))}</div>`; return; }
-  $("#wl").innerHTML = list.map(a => `<div class="wcard"><div class="top"><b>${esc(a.title)}</b><span class="badge gold">${esc(a.status)}</span></div><p>Reward ${kes(a.reward)}</p><p>Next: upload your proof (coming in the next update).</p></div>`).join("")
+  list.sort((a, b) => ((b.acceptedAt && b.acceptedAt.seconds) || 0) - ((a.acceptedAt && a.acceptedAt.seconds) || 0));
+  $("#wl").innerHTML = list.map(a => { const l = LABEL[a.status] || [a.status, ""];
+    return `<div class="wcard"><div class="top"><b>${esc(a.title)}</b><span class="badge ${l[1]}">${l[0]}</span></div><p>Reward ${kes(a.reward)}</p>
+    ${a.status === "accepted" ? `<button class="gold" data-up="${a.id}" style="width:100%;margin-top:8px">Upload proof</button>` : ""}
+    ${a.status === "submitted" ? `<p>Your proof was sent. 24PCM will review it soon.</p>` : ""}
+    ${a.status === "approved" ? `<p>Approved. Payment is released after the hold period${a.holdHours ? " (" + a.holdHours + " hours)" : ""}.</p>` : ""}
+    ${a.status === "rejected" ? `<div class="note">Not accepted.${a.reviewNote ? " Reason: " + esc(a.reviewNote) : ""}</div>` : ""}</div>`; }).join("")
     || `<div class="banner"><b>Nothing here yet</b><p class="sub" style="margin-top:4px">Tasks you accept will show here with their status.</p></div>`;
+  document.querySelectorAll("[data-up]").forEach(b => b.onclick = () => proofForm(list.find(x => x.id === b.dataset.up)));
+}
+function compress(file){
+  return new Promise((res, rej) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onerror = () => rej(new Error("That file is not a picture."));
+    img.onload = () => {
+      let scale = Math.min(1, 900 / Math.max(img.width, img.height)), q = 0.7, out = "";
+      for (let i = 0; i < 8; i++) {
+        const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(img.width * scale)); c.height = Math.max(1, Math.round(img.height * scale));
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        out = c.toDataURL("image/jpeg", q);
+        if (out.length <= 200000) break;
+        q = Math.max(0.4, q - 0.1); scale *= 0.85;
+      }
+      URL.revokeObjectURL(url);
+      out.length <= 400000 ? res(out) : rej(new Error("Picture is too big. Take a smaller screenshot."));
+    };
+    img.src = url;
+  });
+}
+function proofForm(a){
+  let data = "";
+  $("#wl").innerHTML = `<div class="wcard"><b>Proof for: ${esc(a.title)}</b><p>Reward ${kes(a.reward)}</p>
+    <label>Screenshot (required)</label><input type="file" id="pf" accept="image/*">
+    <img id="pv" style="display:none;max-width:100%;border-radius:10px;margin-top:8px">
+    <label>Your username or note (optional)</label><textarea id="pt" rows="3" maxlength="500" placeholder="Example: my Facebook name"></textarea>
+    <p class="err" id="pe"></p>
+    <button class="gold" id="ps2" style="width:100%" disabled>Send proof</button><button class="alt" id="pc" style="width:100%;margin-top:8px">Cancel</button></div>`;
+  $("#pc").onclick = loadWork;
+  $("#pf").onchange = async () => {
+    const f = $("#pf").files[0]; if (!f) return; $("#pe").textContent = "Preparing picture...";
+    try { data = await compress(f); $("#pv").src = data; $("#pv").style.display = "block"; $("#pe").textContent = ""; $("#ps2").disabled = false; }
+    catch (e) { data = ""; $("#ps2").disabled = true; $("#pe").textContent = e.message; }
+  };
+  $("#ps2").onclick = async () => {
+    if (!data) return; $("#ps2").disabled = true; $("#pe").textContent = "Sending...";
+    try {
+      const batch = writeBatch(db);
+      batch.set(doc(db, "submissions", a.id), { assignmentId: a.id, taskId: a.taskId, workerId: s.user.uid, workerName: s.profile.name, title: a.title, reward: a.reward, proofText: $("#pt").value.trim(), proofImage: data, status: "submitted", createdAt: serverTimestamp() });
+      batch.update(doc(db, "taskAssignments", a.id), { status: "submitted", submittedAt: serverTimestamp() });
+      await batch.commit(); toast("Proof sent"); loadWork();
+    } catch (e) { console.error(e); $("#pe").textContent = e.code === "permission-denied" ? "Not allowed. You may have already sent proof for this task." : friendly(e); $("#ps2").disabled = false; }
+  };
 }
 async function show(){
   const p = s.profile, st = p.status;
