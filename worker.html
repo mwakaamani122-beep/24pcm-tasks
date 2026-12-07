@@ -25,8 +25,7 @@ function shell(){
   const pane = {
     tasks: () => `<h1>Available tasks</h1><p class="sub">Free plan: up to 3 tasks a day.</p><div id="tl"><p class="sub">Loading...</p></div>`,
     work: () => `<h1>My work</h1><div id="wl"><p class="sub">Loading...</p></div>`,
-    wallet: () => `<h1>Wallet</h1><div class="stats"><div class="stat"><b>${kes(0)}</b>Available</div><div class="stat"><b>${kes(0)}</b>Pending</div><div class="stat"><b>${kes(0)}</b>Withdrawn</div></div>
-      <button class="gold" style="width:100%" disabled>Withdraw (minimum KES 5)</button><p class="sub" style="margin-top:10px">Withdrawals open in a later update. Pending money becomes available after the hold period.</p>`,
+    wallet: () => `<h1>Wallet</h1><div id="wb"><p class="sub">Loading...</p></div>`,
     me: () => `<h1>Profile</h1><label>Name</label><input id="pn" value="${esc(p.name)}"><label>Phone</label><input id="pp" value="${esc(p.phone)}"><label>Email</label><input value="${esc(p.email)}" disabled>
       <p class="err" id="pe"></p><button class="gold" id="ps" style="width:100%">Save changes</button>
       <h2>Invite friends</h2><p class="sub">Your referral code: <b style="color:var(--gold)">${esc(p.referralCode)}</b></p>
@@ -37,6 +36,7 @@ function shell(){
   document.querySelectorAll("[data-n]").forEach(b => b.onclick = () => { tab = b.dataset.n; shell(); window.scrollTo(0, 0); });
   if (tab === "tasks") loadTasks();
   if (tab === "work") loadWork();
+  if (tab === "wallet") loadWallet();
   if (tab === "me") {
     $("#ps").onclick = async () => {
       const name = $("#pn").value.trim(), phone = $("#pp").value.replace(/\s/g, ""); $("#pe").textContent = "";
@@ -165,6 +165,23 @@ async function proofForm(a){
       await batch.commit(); toast("Proof sent"); loadWork();
     } catch (e) { console.error(e); $("#pe").textContent = e.code === "permission-denied" ? "Not allowed. You may have already sent proof for this task." : friendly(e); $("#ps2").disabled = false; }
   };
+}
+async function loadWallet(){
+  let list = [];
+  try { list = (await getDocs(query(collection(db, "ledger"), where("workerId", "==", s.user.uid)))).docs.map(d => d.data()); }
+  catch (e) { console.error(e); $("#wb").innerHTML = `<div class="note">${esc(friendly(e))}</div>`; return; }
+  const now = Date.now(), ms = e => e.availableAtMs || 0;
+  const rv = new Set(list.filter(e => e.type === "reversal").map(e => e.assignmentId));
+  const lateEarn = new Set(list.filter(e => e.type === "earning" && ms(e) > now).map(e => e.assignmentId));
+  const pending = list.filter(e => e.type === "earning" && ms(e) > now && !rv.has(e.assignmentId)).reduce((a, e) => a + e.amount, 0);
+  const avail = list.filter(e => ms(e) <= now && !(e.type === "reversal" && lateEarn.has(e.assignmentId))).reduce((a, e) => a + e.amount, 0);
+  const out = -list.filter(e => e.type === "withdrawal").reduce((a, e) => a + e.amount, 0);
+  list.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+  const NM = { earning: "Earned", reversal: "Reversed", adjustment: "Adjustment", withdrawal: "Withdrawal", referral: "Referral bonus" };
+  $("#wb").innerHTML = `<div class="stats"><div class="stat"><b>${kes(avail)}</b>Available</div><div class="stat"><b>${kes(pending)}</b>Pending</div><div class="stat"><b>${kes(out)}</b>Withdrawn</div></div>
+    <button class="gold" style="width:100%" disabled>Withdraw (minimum KES 5)</button><p class="sub" style="margin-top:10px">Withdrawals open in the next update. Pending money becomes available after the hold period.</p>
+    <h2>History</h2>` + (list.map(e => `<div class="wcard"><div class="top"><b>${NM[e.type] || e.type}${e.title ? ": " + esc(e.title) : ""}</b><span class="badge ${e.amount < 0 ? "bad" : "ok"}">${e.amount < 0 ? "-" : "+"}${kes(Math.abs(e.amount))}</span></div>
+      <p>${new Date(e.createdAtMs || 0).toLocaleDateString()}${e.type === "earning" && ms(e) > now ? " · available " + new Date(ms(e)).toLocaleString() : ""}${e.note ? " · " + esc(e.note) : ""}</p></div>`).join("") || `<div class="banner"><b>No money yet</b><p class="sub" style="margin-top:4px">Approved tasks will appear here.</p></div>`);
 }
 async function show(){
   const p = s.profile, st = p.status;
