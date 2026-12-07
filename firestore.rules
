@@ -47,6 +47,17 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // Phase 5: settings, categories and tasks
+    match /platformSettings/{id} { allow read: if signedIn(); allow write: if isAdmin(); }
+    match /categories/{id} { allow read: if signedIn(); allow write: if isAdmin(); }
+    match /tasks/{id} {
+      allow read: if isAdmin() || (signedIn() && resource.data.status == 'published'
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'worker'
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active');
+      allow create, update: if isAdmin();
+      allow delete: if isAdmin() && resource.data.status == 'draft';
+    }
+
     // Everything else stays locked until a later phase opens it.
     match /{document=**} { allow read, write: if false; }
   }
