@@ -16,7 +16,7 @@ import { collection, getDocs, getDoc, doc, setDoc, updateDoc, deleteDoc, serverT
 $("#lo").onclick = logout;
 const DEF_SET = { commissionPct: 30, freeDailyTasks: 3, minWithdrawal: 5, referralReward: 5, feeDaily: 20, feeWeekly: 100, feeMonthly: 300 };
 const DEF_CATS = [["follow", "Follow or subscribe", "➕", 72], ["like", "Like or share", "👍", 72], ["comment", "Comment", "💬", 72], ["visit", "Visit a page or app", "🔗", 24], ["signup", "Sign-up", "📝", 24], ["survey", "Survey", "📋", 24]];
-let me = null, users = [], apps = {}, cats = [], tasks = [], settings = { ...DEF_SET }, view = "workers", filter = "pending", tfilter = "all", rfilter = "submitted", subs = [];
+let me = null, users = [], apps = {}, cats = [], tasks = [], settings = { ...DEF_SET }, view = "workers", filter = "pending", tfilter = "all", rfilter = "submitted", subs = [], ledger = [];
 const num = v => Number(v) || 0;
 const reward = (b, c, n) => n > 0 ? Math.floor(num(b) * (100 - num(c)) / 100 / n * 100) / 100 : 0;
 const kes = n => { n = Math.round(num(n) * 100) / 100; return "KES " + (n % 1 ? n.toFixed(2) : n.toLocaleString()); };
@@ -46,10 +46,10 @@ async function setStatus(u, status, note){
 function shell(inner){
   $("#lo").style.display = "";
   const t = (k, l) => `<button data-v="${k}" class="${view === k ? "on" : ""}">${l}</button>`;
-  $("#app").innerHTML = `<div class="tabs">${t("workers", "Workers")}${t("reviews", "Reviews")}${t("tasks", "Tasks")}${t("settings", "Settings")}</div>${inner}`;
+  $("#app").innerHTML = `<div class="tabs">${t("workers", "Workers")}${t("reviews", "Reviews")}${t("money", "Money")}${t("tasks", "Tasks")}${t("settings", "Settings")}</div>${inner}`;
   document.querySelectorAll("[data-v]").forEach(b => b.onclick = () => { view = b.dataset.v; draw(); });
 }
-function draw(){ ({ workers: drawWorkers, reviews: drawReviews, tasks: drawTasks, settings: drawSettings })[view](); }
+function draw(){ ({ workers: drawWorkers, reviews: drawReviews, money: drawMoney, tasks: drawTasks, settings: drawSettings })[view](); }
 
 /* ---------- Workers ---------- */
 function drawWorkers(){
@@ -153,10 +153,47 @@ async function review(x, ok){
   else if (!confirm("Approve this proof for " + x.workerName + "?")) return;
   try {
     const b = writeBatch(db), st = ok ? "approved" : "rejected";
+    if (ok) {
+      const as = await getDoc(doc(db, "taskAssignments", x.id)), hold = (as.exists() && as.data().holdHours) || 24, now = Date.now();
+      b.set(doc(db, "ledger", "earn_" + x.id), { workerId: x.workerId, type: "earning", amount: x.reward, title: x.title, note: "", assignmentId: x.id, availableAtMs: now + hold * 3600000, createdAtMs: now, createdBy: me.email });
+    }
     b.update(doc(db, "submissions", x.id), { status: st, reviewNote: note, reviewedAt: serverTimestamp() });
     b.update(doc(db, "taskAssignments", x.id), { status: st, reviewNote: note, reviewedAt: serverTimestamp(), ...(ok ? { approvedAtMs: Date.now() } : {}) });
     await b.commit(); toast(ok ? "Approved" : "Rejected"); drawReviews();
   } catch (e) { console.error(e); toast(friendly(e)); }
+}
+
+/* ---------- Money (Phase 8) ---------- */
+async function drawMoney(){
+  shell(`<p class="sub">Loading...</p>`);
+  try { ledger = (await getDocs(collection(db, "ledger"))).docs.map(d => ({ id: d.id, ...d.data() })); }
+  catch (e) { console.error(e); return shell(`<div class="note">${esc(friendly(e))}</div>`); }
+  const now = Date.now(), nm = id => (users.find(u => u.id === id) || {}).name || id;
+  const rvs = new Set(ledger.filter(e => e.type === "reversal").map(e => e.assignmentId)), late = new Set(ledger.filter(e => e.type === "earning" && (e.availableAtMs || 0) > now).map(e => e.assignmentId));
+  const by = {}; ledger.forEach(e => { const o = by[e.workerId] = by[e.workerId] || { a: 0, p: 0, w: 0 }; if (e.type === "earning" && (e.availableAtMs || 0) > now && !rvs.has(e.assignmentId)) o.p += e.amount; if ((e.availableAtMs || 0) <= now && !(e.type === "reversal" && late.has(e.assignmentId))) o.a += e.amount; if (e.type === "withdrawal") o.w -= e.amount; });
+  const workers = users.filter(u => u.role === "worker" && u.status === "active");
+  const rev = new Set(ledger.filter(e => e.type === "reversal").map(e => e.id));
+  ledger.sort((x, y) => (y.createdAtMs || 0) - (x.createdAtMs || 0));
+  shell(`<h2 style="margin-top:0">Worker balances</h2><div class="tablewrap"><table><tr><th>Worker</th><th>Available</th><th>Pending</th><th>Paid out</th></tr>${Object.keys(by).map(id => `<tr><td>${esc(nm(id))}</td><td>${kes(by[id].a)}</td><td>${kes(by[id].p)}</td><td>${kes(by[id].w)}</td></tr>`).join("") || `<tr><td colspan="4">No entries yet.</td></tr>`}</table></div>
+    <h2>Add an adjustment</h2><p class="sub">Use a negative amount to remove money (for example, a worker unfollowed).</p>
+    <label>Worker</label><select id="m_w">${workers.map(u => `<option value="${u.id}">${esc(u.name)}</option>`).join("")}</select>
+    <label>Amount (KES, can be negative)</label><input id="m_a" type="number" step="0.01"><label>Reason</label><input id="m_n" maxlength="120">
+    <p class="err" id="m_e"></p><button class="gold" id="m_s" style="width:100%">Save entry</button>
+    <h2>Recent entries</h2>${ledger.slice(0, 40).map(e => `<div class="wcard"><div class="top"><b>${esc(nm(e.workerId))}</b><span class="badge ${e.amount < 0 ? "bad" : "ok"}">${e.amount < 0 ? "-" : "+"}${kes(Math.abs(e.amount))}</span></div>
+      <p>${esc(e.type)}${e.title ? " · " + esc(e.title) : ""}${e.note ? " · " + esc(e.note) : ""} · ${new Date(e.createdAtMs || 0).toLocaleDateString()}</p>
+      ${e.type === "earning" && !rev.has("rev_" + e.id) ? `<button class="alt" data-rv="${e.id}" style="margin-top:6px">Reverse this earning</button>` : ""}</div>`).join("")}`);
+  const put = async (id, data) => { try { await setDoc(doc(db, "ledger", id), { ...data, createdAtMs: Date.now(), createdBy: me.email }); toast("Saved"); drawMoney(); } catch (e) { console.error(e); toast(e.code === "permission-denied" ? "Not allowed. Already reversed?" : friendly(e)); } };
+  document.querySelectorAll("[data-rv]").forEach(b => b.onclick = () => {
+    const e = ledger.find(x => x.id === b.dataset.rv), note = (prompt("Reason for reversing (for example: unfollowed):") || "").trim(); if (!note) return toast("A reason is needed.");
+    put("rev_" + e.id, { workerId: e.workerId, type: "reversal", amount: -e.amount, title: e.title || "", note, assignmentId: e.assignmentId || "", availableAtMs: 0 });
+  });
+  $("#m_s").onclick = () => {
+    const amt = Number($("#m_a").value), note = $("#m_n").value.trim(); $("#m_e").textContent = "";
+    if (!$("#m_w").value) return $("#m_e").textContent = "Pick a worker.";
+    if (!amt || !isFinite(amt)) return $("#m_e").textContent = "Enter an amount.";
+    if (note.length < 3) return $("#m_e").textContent = "Enter a reason.";
+    put("adj_" + Date.now() + "_" + $("#m_w").value.slice(0, 6), { workerId: $("#m_w").value, type: "adjustment", amount: Math.round(amt * 100) / 100, title: "", note, assignmentId: "", availableAtMs: 0 });
+  };
 }
 
 /* ---------- Settings ---------- */
