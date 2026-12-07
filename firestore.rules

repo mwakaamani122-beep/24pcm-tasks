@@ -1,9 +1,53 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Phase 1: everything is locked. Each later phase opens only what it needs.
-    match /{document=**} {
-      allow read, write: if false;
+
+    function signedIn() { return request.auth != null; }
+    function isAdmin() { return signedIn() && request.auth.token.email == 'mwakaamani122@gmail.com'; }
+
+    // Phase 2: user profiles
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+
+      // A person creates only their own profile, as customer (active) or worker (pending). Never admin.
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['role','name','phone','email','status','referralCode','referredBy','createdAt'])
+        && request.resource.data.role in ['customer','worker']
+        && request.resource.data.status == (request.resource.data.role == 'worker' ? 'pending' : 'active')
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.name is string && request.resource.data.name.size() >= 2 && request.resource.data.name.size() <= 60
+        && request.resource.data.phone is string && request.resource.data.phone.size() >= 10 && request.resource.data.phone.size() <= 13;
+
+      // Owner may change name and phone only. Admin may change status only.
+      allow update: if signedIn() && (
+        (request.auth.uid == uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','phone']))
+        || (isAdmin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])));
+
+      allow delete: if false;
     }
+
+
+    // Phase 3: worker applications
+    match /workerApplications/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+
+      // A pending worker sends one application for themselves.
+      allow create: if signedIn() && request.auth.uid == uid
+        && get(/databases/$(database)/documents/users/$(uid)).data.role == 'worker'
+        && get(/databases/$(database)/documents/users/$(uid)).data.status == 'pending'
+        && request.resource.data.keys().hasOnly(['userId','skills','payoutNumber','about','status','createdAt'])
+        && request.resource.data.userId == uid
+        && request.resource.data.status == 'submitted'
+        && request.resource.data.skills is list && request.resource.data.skills.size() >= 1 && request.resource.data.skills.size() <= 8
+        && request.resource.data.payoutNumber is string && request.resource.data.payoutNumber.size() >= 10 && request.resource.data.payoutNumber.size() <= 13
+        && request.resource.data.about is string && request.resource.data.about.size() <= 300;
+
+      // Only the admin decides.
+      allow update: if isAdmin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reviewNote','reviewedBy','reviewedAt']);
+      allow delete: if false;
+    }
+
+    // Everything else stays locked until a later phase opens it.
+    match /{document=**} { allow read, write: if false; }
   }
 }
