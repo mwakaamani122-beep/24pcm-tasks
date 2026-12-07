@@ -10,16 +10,39 @@
 <header><div class="logo">24<b>PCM</b> <span class="sub" style="font-weight:400;font-size:13px">Worker</span></div><button class="alt" id="lo">Log out</button></header>
 <div class="wrap" id="app"><p class="sub">Loading...</p></div>
 <script type="module">
-import { boot, logout, esc, $ } from "./auth.js";
+import { db } from "./firebase.js";
+import { boot, logout, friendly, toast, esc, $ } from "./auth.js";
+import { doc, getDoc, setDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 $("#lo").onclick = logout;
+const SKILLS = ["Social media", "Surveys", "Sign-ups", "App testing", "Data entry", "Writing", "Design", "Translation"];
 const s = await boot("worker");
-if (s) {
+async function show(){
   const p = s.profile, st = p.status;
-  $("#app").innerHTML = `<h1>Hello, ${esc(p.name)}</h1>` + (st === "active"
-    ? `<p class="sub">You are approved.</p><div class="banner"><b>Tasks are coming soon</b><p class="sub" style="margin-top:4px">Available tasks will show here.</p></div>`
-    : st === "pending" ? `<div class="note">Your application is waiting for approval by 24PCM. You will see tasks here once you are approved.</div>`
-    : `<div class="note">Your account is ${esc(st)}. Contact 24PCM on WhatsApp.</div>`);
+  let ap = null;
+  try { const d = await getDoc(doc(db, "workerApplications", s.user.uid)); ap = d.exists() ? d.data() : null; } catch (e) { console.error(e); }
+  const head = `<h1>Hello, ${esc(p.name)}</h1>`;
+  if (st === "active") return $("#app").innerHTML = head + `<div class="note" style="border-color:var(--ok);color:var(--ok)">You are approved.</div><div class="banner"><b>Tasks are coming soon</b><p class="sub" style="margin-top:4px">Available tasks will show here.</p></div>`;
+  if (st === "rejected") return $("#app").innerHTML = head + `<div class="note">Your application was not approved.${ap && ap.reviewNote ? " Reason: " + esc(ap.reviewNote) : ""} Contact 24PCM on WhatsApp if you think this is a mistake.</div>`;
+  if (st === "suspended") return $("#app").innerHTML = head + `<div class="note">Your account is suspended.${ap && ap.reviewNote ? " Reason: " + esc(ap.reviewNote) : ""} Contact 24PCM on WhatsApp.</div>`;
+  if (ap) return $("#app").innerHTML = head + `<div class="note">Your application is waiting for approval by 24PCM. You will see tasks here once you are approved.</div>
+    <div class="wcard"><b>Your application</b><p>Skills: ${esc((ap.skills || []).join(", "))}</p><p>M-Pesa payout number: ${esc(ap.payoutNumber)}</p></div>`;
+  const pick = new Set();
+  $("#app").innerHTML = head + `<p class="sub">Tell us about yourself so we can approve you.</p><h2>What can you do?</h2>
+    <div class="chips">${SKILLS.map(k => `<button data-k="${k}">${k}</button>`).join("")}</div>
+    <label>M-Pesa number for your payments</label><input id="pn" inputmode="tel" value="${esc(p.phone)}">
+    <label>About you (optional)</label><textarea id="ab" rows="3" maxlength="300" placeholder="Tell us a little about yourself"></textarea>
+    <p class="err" id="er"></p><button class="gold" id="sub" style="width:100%">Send application</button>`;
+  document.querySelectorAll("[data-k]").forEach(b => b.onclick = () => { const k = b.dataset.k; pick.has(k) ? pick.delete(k) : pick.add(k); b.className = pick.has(k) ? "on" : ""; });
+  $("#sub").onclick = async () => {
+    const pn = $("#pn").value.replace(/\s/g, ""); $("#er").textContent = "";
+    if (!pick.size) return $("#er").textContent = "Pick at least one skill.";
+    if (!/^(07|01)\d{8}$/.test(pn)) return $("#er").textContent = "Enter a valid M-Pesa number like 0712345678.";
+    $("#sub").disabled = true;
+    try { await setDoc(doc(db, "workerApplications", s.user.uid), { userId: s.user.uid, skills: [...pick], payoutNumber: pn, about: $("#ab").value.trim(), status: "submitted", createdAt: serverTimestamp() }); show(); }
+    catch (e) { console.error(e); $("#er").textContent = friendly(e); $("#sub").disabled = false; }
+  };
 }
+if (s) show();
 </script>
 </body>
 </html>
