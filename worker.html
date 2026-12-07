@@ -12,18 +12,18 @@
 <script type="module">
 import { db } from "./firebase.js";
 import { boot, logout, friendly, toast, esc, $ } from "./auth.js";
-import { doc, getDoc, setDoc, updateDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { collection, query, where, getDocs, doc, getDoc, setDoc, updateDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 $("#lo").onclick = logout;
 const SKILLS = ["Social media", "Surveys", "Sign-ups", "App testing", "Data entry", "Writing", "Design", "Translation"];
 const s = await boot("worker");
 
 let tab = "tasks";
 const NAV = [["tasks", "📋", "Tasks"], ["work", "✅", "My work"], ["wallet", "💰", "Wallet"], ["me", "👤", "Profile"]];
-const kes = n => "KES " + Number(n || 0).toLocaleString();
+const kes = n => { n = Math.round(Number(n || 0) * 100) / 100; return "KES " + (n % 1 ? n.toFixed(2) : n.toLocaleString()); };
 function shell(){
   const p = s.profile, link = location.origin + location.pathname.replace(/[^/]*$/, "") + "join.html?role=worker&ref=" + p.referralCode;
   const pane = {
-    tasks: () => `<h1>Available tasks</h1><p class="sub">Free plan: up to 3 tasks a day.</p><div class="banner"><b>No tasks yet</b><p class="sub" style="margin-top:4px">New tasks will appear here. Check back soon.</p></div>`,
+    tasks: () => `<h1>Available tasks</h1><p class="sub">Free plan: up to 3 tasks a day.</p><div id="tl"><p class="sub">Loading...</p></div>`,
     work: () => `<h1>My work</h1><div class="banner"><b>Nothing here yet</b><p class="sub" style="margin-top:4px">Tasks you accept and submit will show here with their status.</p></div>`,
     wallet: () => `<h1>Wallet</h1><div class="stats"><div class="stat"><b>${kes(0)}</b>Available</div><div class="stat"><b>${kes(0)}</b>Pending</div><div class="stat"><b>${kes(0)}</b>Withdrawn</div></div>
       <button class="gold" style="width:100%" disabled>Withdraw (minimum KES 5)</button><p class="sub" style="margin-top:10px">Withdrawals open in a later update. Pending money becomes available after the hold period.</p>`,
@@ -35,6 +35,7 @@ function shell(){
   };
   $("#app").innerHTML = pane[tab]() + `<nav class="bnav">${NAV.map(([k, i, l]) => `<button data-n="${k}" class="${tab === k ? "on" : ""}"><span>${i}</span>${l}</button>`).join("")}</nav>`;
   document.querySelectorAll("[data-n]").forEach(b => b.onclick = () => { tab = b.dataset.n; shell(); window.scrollTo(0, 0); });
+  if (tab === "tasks") loadTasks();
   if (tab === "me") {
     $("#ps").onclick = async () => {
       const name = $("#pn").value.trim(), phone = $("#pp").value.replace(/\s/g, ""); $("#pe").textContent = "";
@@ -46,6 +47,17 @@ function shell(){
     $("#cp").onclick = () => { navigator.clipboard && navigator.clipboard.writeText(link).then(() => toast("Link copied"), () => toast(link)); };
     $("#wa").onclick = () => window.open("https://wa.me/?text=" + encodeURIComponent("Earn money on your phone with 24PCM Tasks. Join here: " + link), "_blank");
   }
+}
+
+async function loadTasks(){
+  let list = [];
+  try { list = (await getDocs(query(collection(db, "tasks"), where("status", "==", "published")))).docs.map(d => ({ id: d.id, ...d.data() })).filter(t => (t.positionsTaken || 0) < t.positions); }
+  catch (e) { console.error(e); $("#tl").innerHTML = `<div class="note">${esc(friendly(e))}</div>`; return; }
+  $("#tl").innerHTML = list.map(t => `<div class="wcard"><div class="top"><b>${esc(t.emoji || "")} ${esc(t.title)}</b><span class="badge ok">${kes(t.reward)}</span></div>
+    <p>${esc(t.categoryName)} · ${t.positions - (t.positionsTaken || 0)} spots left${t.deadline ? " · until " + esc(t.deadline) : ""}</p>
+    <details style="margin-top:8px"><summary class="sub" style="cursor:pointer">See details</summary>
+    <p style="color:var(--tx)">${esc(t.instructions) || "No extra instructions."}</p>${t.evidenceRequired ? `<p>Proof needed: ${esc(t.evidenceRequired)}</p>` : ""}</details></div>`).join("")
+    || `<div class="banner"><b>No tasks yet</b><p class="sub" style="margin-top:4px">New tasks will appear here. Check back soon.</p></div>`;
 }
 async function show(){
   const p = s.profile, st = p.status;
