@@ -105,6 +105,9 @@ function taskForm(){
     <label>Instructions for the worker</label><textarea id="t_i" rows="3"></textarea>
     <label>Link (optional)</label><input id="t_l" placeholder="https://...">
     <label>Proof the worker must upload</label><textarea id="t_e" rows="2" placeholder="e.g. Screenshot of the page and the Following button"></textarea>
+    <label>Screenshots the worker must send (one per line, up to 3)</label><textarea id="t_p" rows="3">Before you follow
+After you follow
+Your profile page</textarea>
     <label>Number of workers needed</label><input id="t_n" type="number" min="1" value="10">
     <label>Customer budget (KES)</label><input id="t_b" type="number" min="1" value="30">
     <label>Commission % (24PCM share)</label><input id="t_m" type="number" min="0" max="90" value="${settings.commissionPct}">
@@ -122,7 +125,7 @@ function taskForm(){
     if (n < 1 || b < 1) return $("#er").textContent = "Workers and budget must be at least 1.";
     if (m < 0 || m > 90) return $("#er").textContent = "Commission must be 0 to 90.";
     if (r < 0.5) return $("#er").textContent = "Each worker would earn less than KES 0.50. Raise the budget or lower the number of workers.";
-    const data = { title, categoryId: c.id, categoryName: c.name, emoji: c.emoji, holdHours: c.holdHours, instructions: $("#t_i").value.trim(), link: $("#t_l").value.trim(), evidenceRequired: $("#t_e").value.trim(),
+    const data = { title, categoryId: c.id, categoryName: c.name, emoji: c.emoji, holdHours: c.holdHours, instructions: $("#t_i").value.trim(), link: $("#t_l").value.trim(), evidenceRequired: $("#t_e").value.trim(), proofSteps: $("#t_p").value.split("\n").map(x => x.trim()).filter(Boolean).slice(0, 3),
       positions: n, positionsTaken: 0, budget: b, commissionPct: m, reward: r, deadline: $("#t_d").value, fundedRef: $("#t_f").value.trim().toUpperCase(), status: "draft", createdAtMs: Date.now(), createdAt: serverTimestamp() };
     try { await setDoc(doc(collection(db, "tasks")), data); toast("Draft saved"); tfilter = "draft"; refresh(); } catch (e) { console.error(e); $("#er").textContent = friendly(e); }
   };
@@ -137,7 +140,7 @@ async function drawReviews(){
   shell(`<div class="tabs">${tab("submitted", "To review")}${tab("approved", "Approved")}${tab("rejected", "Rejected")}</div>` +
     (subs.map(x => `<div class="wcard"><div class="top"><b>${esc(x.title)}</b><span class="badge ok">${kes(x.reward)}</span></div>
       <p>Worker: ${esc(x.workerName)}${x.proofText ? " · Note: " + esc(x.proofText) : ""}</p>
-      <img src="${x.proofImage}" style="max-width:100%;border-radius:10px;margin-top:6px">
+      ${(x.proofImages || [x.proofImage]).map((im, i) => `<p style="margin:10px 0 2px"><b>${i + 1}. ${esc((x.proofLabels || [])[i] || "Screenshot")}</b></p><img src="${im}" style="max-width:100%;border-radius:10px">`).join("")}
       ${x.status === "submitted" ? `<div style="display:flex;gap:8px;margin-top:8px"><button class="gold" data-ap="${x.id}" style="flex:1">Approve</button><button class="alt" data-rj="${x.id}" style="flex:1">Reject</button></div>` : (x.reviewNote ? `<p>Reason: ${esc(x.reviewNote)}</p>` : "")}</div>`).join("")
     || `<div class="banner"><b>Nothing here</b><p class="sub" style="margin-top:4px">No proofs in this list.</p></div>`));
   document.querySelectorAll("[data-rf]").forEach(b => b.onclick = () => { rfilter = b.dataset.rf; drawReviews(); });
