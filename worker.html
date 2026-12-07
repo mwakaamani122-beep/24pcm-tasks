@@ -57,7 +57,7 @@ function fmt(text){
   for (const l of lines) { if (/^\d+\s*[.)]\s*/.test(l)) ol += `<li>${esc(l.replace(/^\d+\s*[.)]\s*/, ""))}</li>`; else { flush(); out += `<p style="color:var(--tx);margin:6px 0">${esc(l)}</p>`; } }
   flush(); return out;
 }
-const DAY = () => { const d = new Date(); return d.getUTCFullYear() + "-" + (d.getUTCMonth() + 1) + "-" + d.getUTCDate(); };
+const TODAY = () => Math.floor(Date.now() / 86400000);
 async function loadTasks(){
   let list = [], mine = new Set(), used = 0, limit = 3, member = false;
   try {
@@ -65,12 +65,12 @@ async function loadTasks(){
     const [ts, asg, ctr, set, mem] = await Promise.all([
       getDocs(query(collection(db, "tasks"), where("status", "==", "published"))),
       getDocs(query(collection(db, "taskAssignments"), where("workerId", "==", uid))),
-      getDoc(doc(db, "dailyCounts", uid + "_" + DAY())),
+      getDoc(doc(db, "dailyCounts", uid)),
       getDoc(doc(db, "platformSettings", "main")),
       getDoc(doc(db, "memberships", uid)).catch(() => null)
     ]);
     asg.docs.forEach(d => mine.add(d.data().taskId));
-    used = ctr.exists() ? ctr.data().count : 0;
+    used = ctr.exists() && ctr.data().day === TODAY() ? ctr.data().count : 0;
     if (set.exists() && set.data().freeDailyTasks != null) limit = set.data().freeDailyTasks;
     member = !!(mem && mem.exists && mem.exists() && mem.data().until && mem.data().until.toMillis && mem.data().until.toMillis() > Date.now());
     list = ts.docs.map(d => ({ id: d.id, ...d.data() })).filter(t => (t.positionsTaken || 0) < t.positions && !mine.has(t.id));
@@ -87,7 +87,7 @@ async function loadTasks(){
 async function accept(t, btn){
   if (!t || !confirm("Accept this task? You must finish and send proof.")) return;
   btn.disabled = true; const uid = s.user.uid;
-  const tref = doc(db, "tasks", t.id), aref = doc(db, "taskAssignments", t.id + "_" + uid), cref = doc(db, "dailyCounts", uid + "_" + DAY());
+  const tref = doc(db, "tasks", t.id), aref = doc(db, "taskAssignments", t.id + "_" + uid), cref = doc(db, "dailyCounts", uid);
   try {
     await runTransaction(db, async tx => {
       const [ts, as, cs] = await Promise.all([tx.get(tref), tx.get(aref), tx.get(cref)]);
@@ -96,7 +96,7 @@ async function accept(t, btn){
       if (!ts.exists() || T.status !== "published" || (T.positionsTaken || 0) >= T.positions) throw { code: "x-full" };
       tx.set(aref, { taskId: t.id, workerId: uid, status: "accepted", title: T.title, reward: T.reward, holdHours: T.holdHours, acceptedAt: serverTimestamp() });
       tx.update(tref, { positionsTaken: (T.positionsTaken || 0) + 1 });
-      tx.set(cref, { workerId: uid, count: (cs.exists() ? cs.data().count : 0) + 1 });
+      tx.set(cref, { workerId: uid, day: TODAY(), count: (cs.exists() && cs.data().day === TODAY() ? cs.data().count : 0) + 1 });
     });
     toast("Task accepted. See it under My work."); loadTasks();
   } catch (e) {
@@ -141,4 +141,4 @@ async function show(){
 if (s) show();
 </script>
 </body>
-</html> 
+</html>
