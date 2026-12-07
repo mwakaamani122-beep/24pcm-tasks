@@ -12,11 +12,11 @@
 <script type="module">
 import { db } from "./firebase.js";
 import { ADMIN_EMAIL, waitUser, login, createAdminAccount, logout, friendly, toast, esc, $ } from "./auth.js";
-import { collection, getDocs, getDoc, doc, setDoc, updateDoc, deleteDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { collection, getDocs, getDoc, doc, setDoc, updateDoc, deleteDoc, serverTimestamp, query, where, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 $("#lo").onclick = logout;
 const DEF_SET = { commissionPct: 30, freeDailyTasks: 3, minWithdrawal: 5, referralReward: 5, feeDaily: 20, feeWeekly: 100, feeMonthly: 300 };
 const DEF_CATS = [["follow", "Follow or subscribe", "➕", 72], ["like", "Like or share", "👍", 72], ["comment", "Comment", "💬", 72], ["visit", "Visit a page or app", "🔗", 24], ["signup", "Sign-up", "📝", 24], ["survey", "Survey", "📋", 24]];
-let me = null, users = [], apps = {}, cats = [], tasks = [], settings = { ...DEF_SET }, view = "workers", filter = "pending", tfilter = "all";
+let me = null, users = [], apps = {}, cats = [], tasks = [], settings = { ...DEF_SET }, view = "workers", filter = "pending", tfilter = "all", rfilter = "submitted", subs = [];
 const num = v => Number(v) || 0;
 const reward = (b, c, n) => n > 0 ? Math.floor(num(b) * (100 - num(c)) / 100 / n * 100) / 100 : 0;
 const kes = n => { n = Math.round(num(n) * 100) / 100; return "KES " + (n % 1 ? n.toFixed(2) : n.toLocaleString()); };
@@ -46,10 +46,10 @@ async function setStatus(u, status, note){
 function shell(inner){
   $("#lo").style.display = "";
   const t = (k, l) => `<button data-v="${k}" class="${view === k ? "on" : ""}">${l}</button>`;
-  $("#app").innerHTML = `<div class="tabs">${t("workers", "Workers")}${t("tasks", "Tasks")}${t("settings", "Settings")}</div>${inner}`;
+  $("#app").innerHTML = `<div class="tabs">${t("workers", "Workers")}${t("reviews", "Reviews")}${t("tasks", "Tasks")}${t("settings", "Settings")}</div>${inner}`;
   document.querySelectorAll("[data-v]").forEach(b => b.onclick = () => { view = b.dataset.v; draw(); });
 }
-function draw(){ ({ workers: drawWorkers, tasks: drawTasks, settings: drawSettings })[view](); }
+function draw(){ ({ workers: drawWorkers, reviews: drawReviews, tasks: drawTasks, settings: drawSettings })[view](); }
 
 /* ---------- Workers ---------- */
 function drawWorkers(){
@@ -126,6 +126,34 @@ function taskForm(){
       positions: n, positionsTaken: 0, budget: b, commissionPct: m, reward: r, deadline: $("#t_d").value, fundedRef: $("#t_f").value.trim().toUpperCase(), status: "draft", createdAtMs: Date.now(), createdAt: serverTimestamp() };
     try { await setDoc(doc(collection(db, "tasks")), data); toast("Draft saved"); tfilter = "draft"; refresh(); } catch (e) { console.error(e); $("#er").textContent = friendly(e); }
   };
+}
+
+/* ---------- Reviews (Phase 7) ---------- */
+async function drawReviews(){
+  shell(`<p class="sub">Loading proofs...</p>`);
+  try { subs = (await getDocs(query(collection(db, "submissions"), where("status", "==", rfilter)))).docs.map(d => ({ id: d.id, ...d.data() })); }
+  catch (e) { console.error(e); return shell(`<div class="note">${esc(friendly(e))}</div>`); }
+  const tab = (k, l) => `<button data-rf="${k}" class="${rfilter === k ? "on" : ""}">${l}</button>`;
+  shell(`<div class="tabs">${tab("submitted", "To review")}${tab("approved", "Approved")}${tab("rejected", "Rejected")}</div>` +
+    (subs.map(x => `<div class="wcard"><div class="top"><b>${esc(x.title)}</b><span class="badge ok">${kes(x.reward)}</span></div>
+      <p>Worker: ${esc(x.workerName)}${x.proofText ? " · Note: " + esc(x.proofText) : ""}</p>
+      <img src="${x.proofImage}" style="max-width:100%;border-radius:10px;margin-top:6px">
+      ${x.status === "submitted" ? `<div style="display:flex;gap:8px;margin-top:8px"><button class="gold" data-ap="${x.id}" style="flex:1">Approve</button><button class="alt" data-rj="${x.id}" style="flex:1">Reject</button></div>` : (x.reviewNote ? `<p>Reason: ${esc(x.reviewNote)}</p>` : "")}</div>`).join("")
+    || `<div class="banner"><b>Nothing here</b><p class="sub" style="margin-top:4px">No proofs in this list.</p></div>`));
+  document.querySelectorAll("[data-rf]").forEach(b => b.onclick = () => { rfilter = b.dataset.rf; drawReviews(); });
+  document.querySelectorAll("[data-ap]").forEach(b => b.onclick = () => review(subs.find(x => x.id === b.dataset.ap), true));
+  document.querySelectorAll("[data-rj]").forEach(b => b.onclick = () => review(subs.find(x => x.id === b.dataset.rj), false));
+}
+async function review(x, ok){
+  let note = "";
+  if (!ok) { note = (prompt("Reason for rejecting (the worker will see this):") || "").trim(); if (!note) return toast("A reason is needed."); }
+  else if (!confirm("Approve this proof for " + x.workerName + "?")) return;
+  try {
+    const b = writeBatch(db), st = ok ? "approved" : "rejected";
+    b.update(doc(db, "submissions", x.id), { status: st, reviewNote: note, reviewedAt: serverTimestamp() });
+    b.update(doc(db, "taskAssignments", x.id), { status: st, reviewNote: note, reviewedAt: serverTimestamp(), ...(ok ? { approvedAtMs: Date.now() } : {}) });
+    await b.commit(); toast(ok ? "Approved" : "Rejected"); drawReviews();
+  } catch (e) { console.error(e); toast(friendly(e)); }
 }
 
 /* ---------- Settings ---------- */
