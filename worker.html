@@ -130,34 +130,37 @@ function compress(file){
         const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(img.width * scale)); c.height = Math.max(1, Math.round(img.height * scale));
         c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
         out = c.toDataURL("image/jpeg", q);
-        if (out.length <= 200000) break;
+        if (out.length <= 140000) break;
         q = Math.max(0.4, q - 0.1); scale *= 0.85;
       }
       URL.revokeObjectURL(url);
-      out.length <= 400000 ? res(out) : rej(new Error("Picture is too big. Take a smaller screenshot."));
+      out.length <= 280000 ? res(out) : rej(new Error("Picture is too big. Take a smaller screenshot."));
     };
     img.src = url;
   });
 }
-function proofForm(a){
-  let data = "";
+async function proofForm(a){
+  let steps = ["Screenshot"];
+  try { const t = await getDoc(doc(db, "tasks", a.taskId)); if (t.exists() && Array.isArray(t.data().proofSteps) && t.data().proofSteps.length) steps = t.data().proofSteps.slice(0, 3); } catch (e) { console.error(e); }
+  const data = steps.map(() => "");
   $("#wl").innerHTML = `<div class="wcard"><b>Proof for: ${esc(a.title)}</b><p>Reward ${kes(a.reward)}</p>
-    <label>Screenshot (required)</label><input type="file" id="pf" accept="image/*">
-    <img id="pv" style="display:none;max-width:100%;border-radius:10px;margin-top:8px">
-    <label>Your username or note (optional)</label><textarea id="pt" rows="3" maxlength="500" placeholder="Example: my Facebook name"></textarea>
+    ${steps.map((l, i) => `<label>${i + 1}. ${esc(l)} (required)</label><input type="file" data-pf="${i}" accept="image/*"><img data-pv="${i}" style="display:none;max-width:100%;border-radius:10px;margin-top:8px">`).join("")}
+    <label>Your name or username (optional)</label><input id="pt" maxlength="100" placeholder="Example: my Facebook name">
     <p class="err" id="pe"></p>
     <button class="gold" id="ps2" style="width:100%" disabled>Send proof</button><button class="alt" id="pc" style="width:100%;margin-top:8px">Cancel</button></div>`;
   $("#pc").onclick = loadWork;
-  $("#pf").onchange = async () => {
-    const f = $("#pf").files[0]; if (!f) return; $("#pe").textContent = "Preparing picture...";
-    try { data = await compress(f); $("#pv").src = data; $("#pv").style.display = "block"; $("#pe").textContent = ""; $("#ps2").disabled = false; }
-    catch (e) { data = ""; $("#ps2").disabled = true; $("#pe").textContent = e.message; }
-  };
+  const ready = () => { $("#ps2").disabled = data.some(x => !x); };
+  document.querySelectorAll("[data-pf]").forEach(inp => inp.onchange = async () => {
+    const i = +inp.dataset.pf, f = inp.files[0]; if (!f) return; $("#pe").textContent = "Preparing picture...";
+    try { data[i] = await compress(f); const im = document.querySelector(`[data-pv="${i}"]`); im.src = data[i]; im.style.display = "block"; $("#pe").textContent = ""; }
+    catch (e) { data[i] = ""; $("#pe").textContent = e.message; }
+    ready();
+  });
   $("#ps2").onclick = async () => {
-    if (!data) return; $("#ps2").disabled = true; $("#pe").textContent = "Sending...";
+    if (data.some(x => !x)) return; $("#ps2").disabled = true; $("#pe").textContent = "Sending...";
     try {
       const batch = writeBatch(db);
-      batch.set(doc(db, "submissions", a.id), { assignmentId: a.id, taskId: a.taskId, workerId: s.user.uid, workerName: s.profile.name, title: a.title, reward: a.reward, proofText: $("#pt").value.trim(), proofImage: data, status: "submitted", createdAt: serverTimestamp() });
+      batch.set(doc(db, "submissions", a.id), { assignmentId: a.id, taskId: a.taskId, workerId: s.user.uid, workerName: s.profile.name, title: a.title, reward: a.reward, proofText: $("#pt").value.trim(), proofImages: data, proofLabels: steps, status: "submitted", createdAt: serverTimestamp() });
       batch.update(doc(db, "taskAssignments", a.id), { status: "submitted", submittedAt: serverTimestamp() });
       await batch.commit(); toast("Proof sent"); loadWork();
     } catch (e) { console.error(e); $("#pe").textContent = e.code === "permission-denied" ? "Not allowed. You may have already sent proof for this task." : friendly(e); $("#ps2").disabled = false; }
