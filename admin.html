@@ -12,11 +12,11 @@
 <script type="module">
 import { db } from "./firebase.js";
 import { ADMIN_EMAIL, waitUser, login, createAdminAccount, logout, friendly, toast, esc, $ } from "./auth.js";
-import { collection, getDocs, getDoc, doc, setDoc, updateDoc, deleteDoc, serverTimestamp, query, where, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { collection, getDocs, getDoc, doc, setDoc, updateDoc, deleteDoc, serverTimestamp, query, where, writeBatch, Timestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 $("#lo").onclick = logout;
 const DEF_SET = { commissionPct: 30, freeDailyTasks: 3, minWithdrawal: 5, referralReward: 5, feeDaily: 20, feeWeekly: 100, feeMonthly: 300, holdHours: 24 };
 const DEF_CATS = [["follow", "Follow or subscribe", "➕", 24], ["like", "Like or share", "👍", 24], ["comment", "Comment", "💬", 24], ["visit", "Visit a page or app", "🔗", 24], ["signup", "Sign-up", "📝", 24], ["survey", "Survey", "📋", 24]];
-let me = null, users = [], apps = {}, cats = [], tasks = [], settings = { ...DEF_SET }, view = "workers", filter = "pending", tfilter = "all", rfilter = "submitted", rp = "7", ofilter = "pending", pfilter = "requested", subs = [], ledger = [];
+let me = null, users = [], apps = {}, cats = [], tasks = [], settings = { ...DEF_SET }, view = "workers", filter = "pending", tfilter = "all", rfilter = "submitted", rp = "7", memberLinks = {}, ofilter = "pending", pfilter = "requested", subs = [], ledger = [];
 const num = v => Number(v) || 0;
 const reward = (b, c, n) => n > 0 ? Math.floor(num(b) * (100 - num(c)) / 100 / n * 100) / 100 : 0;
 const kes = n => { n = Math.round(num(n) * 100) / 100; return "KES " + (n % 1 ? n.toFixed(2) : n.toLocaleString()); };
@@ -34,13 +34,14 @@ async function load(){
   cats = (await getDocs(collection(db, "categories"))).docs.map(d => ({ id: d.id, ...d.data() }));
   tasks = (await getDocs(collection(db, "tasks"))).docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => String(b.createdAtMs || 0).localeCompare(String(a.createdAtMs || 0)));
   const st = await getDoc(doc(db, "platformSettings", "main")); settings = { ...DEF_SET, ...(st.exists() ? st.data() : {}) };
+  try { const ml = await getDoc(doc(db, "memberLinks", "main")); memberLinks = ml.exists() ? ml.data() : {}; } catch (e) { console.error(e); }
 }
 const refresh = async () => { await load(); draw(); };
 async function notify(uid, text){ try { await setDoc(doc(collection(db, "notifications")), { userId: uid, text, createdAtMs: Date.now(), read: false }); } catch (e) { console.error(e); } }
 async function refreshCounts(){
   try {
-    const [o, r, p] = await Promise.all([getDocs(query(collection(db, "orders"), where("status", "==", "pending"))), getDocs(query(collection(db, "taskAssignments"), where("status", "==", "submitted"))), getDocs(query(collection(db, "withdrawals"), where("status", "==", "requested")))]);
-    const w = users.filter(u => u.role === "worker" && u.status === "pending").length, c = { workers: w, orders: o.docs.length, reviews: r.docs.length, payouts: p.docs.length }, L = { workers: "Workers", orders: "Orders", reviews: "Reviews", payouts: "Payouts" };
+    const [o, r, p, mq] = await Promise.all([getDocs(query(collection(db, "orders"), where("status", "==", "pending"))), getDocs(query(collection(db, "taskAssignments"), where("status", "==", "submitted"))), getDocs(query(collection(db, "withdrawals"), where("status", "==", "requested"))), getDocs(query(collection(db, "membershipRequests"), where("status", "==", "pending")))]);
+    const w = users.filter(u => u.role === "worker" && u.status === "pending").length, c = { workers: w, orders: o.docs.length, reviews: r.docs.length, payouts: p.docs.length, members: mq.docs.length }, L = { workers: "Workers", orders: "Orders", reviews: "Reviews", payouts: "Payouts", members: "Members" };
     document.querySelectorAll("[data-v]").forEach(b => { const k = b.dataset.v; if (L[k]) b.textContent = L[k] + (c[k] ? " (" + c[k] + ")" : ""); });
   } catch (e) { console.error(e); }
 }
@@ -67,11 +68,11 @@ async function setStatus(u, status, note){
 function shell(inner){
   $("#lo").style.display = "";
   const t = (k, l) => `<button data-v="${k}" class="${view === k ? "on" : ""}">${l}</button>`;
-  $("#app").innerHTML = `<div class="tabs mtabs">${t("workers", "Workers")}${t("orders", "Orders")}${t("reviews", "Reviews")}${t("money", "Money")}${t("payouts", "Payouts")}${t("reports", "Reports")}${t("tasks", "Tasks")}${t("settings", "Settings")}</div>${inner}`;
+  $("#app").innerHTML = `<div class="tabs mtabs">${t("workers", "Workers")}${t("orders", "Orders")}${t("reviews", "Reviews")}${t("money", "Money")}${t("payouts", "Payouts")}${t("members", "Members")}${t("reports", "Reports")}${t("tasks", "Tasks")}${t("settings", "Settings")}</div>${inner}`;
   document.querySelectorAll("[data-v]").forEach(b => b.onclick = () => { view = b.dataset.v; draw(); });
   refreshCounts();
 }
-function draw(){ ({ workers: drawWorkers, orders: drawOrders, reviews: drawReviews, money: drawMoney, payouts: drawPayouts, reports: drawReports, tasks: drawTasks, settings: drawSettings })[view](); }
+function draw(){ ({ workers: drawWorkers, orders: drawOrders, reviews: drawReviews, money: drawMoney, payouts: drawPayouts, members: drawMembers, reports: drawReports, tasks: drawTasks, settings: drawSettings })[view](); }
 
 /* ---------- Workers ---------- */
 function drawWorkers(){
@@ -151,6 +152,40 @@ Your profile page</textarea>
       positions: n, positionsTaken: 0, budget: b, commissionPct: m, reward: r, deadline: $("#t_d").value, fundedRef: $("#t_f").value.trim().toUpperCase(), status: "draft", createdAtMs: Date.now(), createdAt: serverTimestamp() };
     try { await setDoc(doc(collection(db, "tasks")), data); toast("Draft saved"); tfilter = "draft"; refresh(); } catch (e) { console.error(e); $("#er").textContent = friendly(e); }
   };
+}
+
+/* ---------- Members (Phase 13) ---------- */
+const PLAN_DAYS = { daily: 1, weekly: 7, monthly: 30 }, PLAN_NAME = { daily: "Daily", weekly: "Weekly", monthly: "Monthly" };
+async function giveMembership(workerId, plan){
+  const cur = await getDoc(doc(db, "memberships", workerId)), curMs = cur.exists() && cur.data().until && cur.data().until.toMillis ? cur.data().until.toMillis() : 0;
+  const until = Math.max(Date.now(), curMs) + PLAN_DAYS[plan] * 86400000;
+  await setDoc(doc(db, "memberships", workerId), { until: Timestamp.fromMillis(until), plan, updatedAtMs: Date.now(), grantedBy: me.email });
+  return until;
+}
+async function drawMembers(){
+  shell(`<p class="sub">Loading...</p>`);
+  let reqs = [], mems = [];
+  try { [reqs, mems] = await Promise.all([getDocs(query(collection(db, "membershipRequests"), where("status", "==", "pending"))), getDocs(collection(db, "memberships"))]).then(r => r.map(x => x.docs.map(d => ({ id: d.id, ...d.data() })))); }
+  catch (e) { console.error(e); return shell(`<div class="note">${esc(friendly(e))}</div>`); }
+  const nm = id => (users.find(u => u.id === id) || {}).name || id, now = Date.now(), fee = { daily: settings.feeDaily, weekly: settings.feeWeekly, monthly: settings.feeMonthly };
+  const act = mems.filter(m => m.until && m.until.toMillis && m.until.toMillis() > now).sort((x, y) => y.until.toMillis() - x.until.toMillis());
+  const workers = users.filter(u => u.role === "worker" && u.status === "active");
+  shell(`<h2 style="margin-top:0">To confirm</h2>` + (reqs.map(q => `<div class="wcard"><div class="top"><b>${esc(q.workerName)}</b><span class="badge ok">${kes(q.amount)}</span></div>
+      <p>${PLAN_NAME[q.plan]} membership · M-Pesa <b style="color:var(--gold)">${esc(q.mpesaCode)}</b>${num(q.amount) !== num(fee[q.plan]) ? ` <span style="color:var(--bad)">(fee is now ${kes(fee[q.plan])})</span>` : ""}</p>
+      <div style="display:flex;gap:8px;margin-top:8px"><button class="gold" data-mc="${q.id}" style="flex:1">Payment received: activate</button><button class="alt" data-mr="${q.id}" style="flex:1">Reject</button></div></div>`).join("") || `<p class="sub">No requests waiting.</p>`) +
+    `<h2>Active members (${act.length})</h2>` + (act.map(m => `<div class="wcard"><div class="top"><b>${esc(nm(m.id))}</b><span class="badge ok">${esc(PLAN_NAME[m.plan] || "Member")}</span></div><p>Until ${new Date(m.until.toMillis()).toLocaleString()}</p></div>`).join("") || `<p class="sub">None yet.</p>`) +
+    `<h2>Give membership</h2><label>Worker</label><select id="g_w">${workers.map(u => `<option value="${u.id}">${esc(u.name)}</option>`).join("")}</select><label>Plan</label><select id="g_p"><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select><button class="alt" id="g_b" style="width:100%;margin-top:10px">Give membership</button>`);
+  document.querySelectorAll("[data-mc]").forEach(b => b.onclick = async () => {
+    const q = reqs.find(x => x.id === b.dataset.mc); if (!confirm("Did you receive " + kes(q.amount) + " with code " + q.mpesaCode + "? Activate " + PLAN_NAME[q.plan] + " membership?")) return;
+    try { const until = await giveMembership(q.workerId, q.plan); await updateDoc(doc(db, "membershipRequests", q.id), { status: "approved", note: "", processedAtMs: Date.now() }); notify(q.workerId, "Your " + PLAN_NAME[q.plan] + " membership is active until " + new Date(until).toLocaleString() + ". No daily task limit."); toast("Activated"); drawMembers(); }
+    catch (e) { console.error(e); toast(friendly(e)); }
+  });
+  document.querySelectorAll("[data-mr]").forEach(b => b.onclick = async () => {
+    const q = reqs.find(x => x.id === b.dataset.mr), note = (prompt("Reason for rejecting (the worker will see this):") || "").trim(); if (!note) return toast("A reason is needed.");
+    try { await updateDoc(doc(db, "membershipRequests", q.id), { status: "rejected", note, processedAtMs: Date.now() }); notify(q.workerId, "Your membership payment was not confirmed. Reason: " + note); toast("Rejected"); drawMembers(); }
+    catch (e) { console.error(e); toast(friendly(e)); }
+  });
+  $("#g_b").onclick = async () => { if (!$("#g_w").value) return; try { const u = await giveMembership($("#g_w").value, $("#g_p").value); notify($("#g_w").value, "You were given a " + PLAN_NAME[$("#g_p").value] + " membership until " + new Date(u).toLocaleString() + "."); toast("Done"); drawMembers(); } catch (e) { console.error(e); toast(friendly(e)); } };
 }
 
 /* ---------- Reports (Phase 12) ---------- */
@@ -328,6 +363,8 @@ function drawSettings(){
   const f = (k, l) => `<label>${l}</label><input id="s_${k}" type="number" min="0" value="${settings[k]}">`;
   shell(`<h2 style="margin-top:0">Platform settings</h2>${f("commissionPct", "Default commission % (24PCM share)")}${f("freeDailyTasks", "Free tasks per day")}${f("minWithdrawal", "Minimum withdrawal (KES)")}${f("referralReward", "Referral reward (KES)")}
     ${f("feeDaily", "Daily membership (KES)")}${f("feeWeekly", "Weekly membership (KES)")}${f("feeMonthly", "Monthly membership (KES)")}${f("holdHours", "Hold before worker money is available (hours). You can release earlier.")}
+    <h2>Links for workers</h2><label>WhatsApp channel or group link for ALL workers (new tasks and updates)</label><input id="s_chan" value="${esc(settings.channelLink || "")}" placeholder="https://whatsapp.com/channel/...">
+    <label>Members-only group link (shown only to paying members)</label><input id="s_grp" value="${esc(memberLinks.groupLink || "")}" placeholder="https://chat.whatsapp.com/...">
     <button class="gold" id="ss" style="width:100%">Save settings</button>
     <h2>Categories</h2>${cats.map(c => `<div class="wcard"><div class="top"><b>${esc(c.emoji)} ${esc(c.name)}</b></div></div>`).join("") || `<p class="sub">None yet.</p>`}
     ${cats.length ? "" : `<button id="dc" style="margin-bottom:12px">Add default categories</button>`}
@@ -336,7 +373,9 @@ function drawSettings(){
   $("#ss").onclick = async () => {
     const d = {}; Object.keys(DEF_SET).forEach(k => d[k] = num($("#s_" + k).value));
     if (d.commissionPct > 90) return toast("Commission is too high");
-    try { await setDoc(doc(db, "platformSettings", "main"), d); settings = { ...settings, ...d }; toast("Saved"); } catch (e) { console.error(e); toast(friendly(e)); }
+    const url = v => { v = v.trim(); return v && !/^https?:\/\//.test(v) ? "https://" + v : v; };
+    d.channelLink = url($("#s_chan").value);
+    try { await setDoc(doc(db, "platformSettings", "main"), d); settings = { ...settings, ...d }; memberLinks = { groupLink: url($("#s_grp").value) }; await setDoc(doc(db, "memberLinks", "main"), memberLinks); toast("Saved"); } catch (e) { console.error(e); toast(friendly(e)); }
   };
   const dc = $("#dc"); if (dc) dc.onclick = async () => { try { for (const [id, name, emoji, h] of DEF_CATS) await setDoc(doc(db, "categories", id), { name, emoji, holdHours: h, active: true }); toast("Added"); refresh(); } catch (e) { console.error(e); toast(friendly(e)); } };
   $("#ac").onclick = async () => {
