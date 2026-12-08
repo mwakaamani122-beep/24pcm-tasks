@@ -11,11 +11,13 @@
 <div class="wrap" id="app"><p class="sub">Loading...</p></div>
 <script type="module">
 import { db } from "./firebase.js";
+import { bell } from "./notify.js";
 import { boot, logout, friendly, toast, esc, $ } from "./auth.js";
 import { collection, query, where, getDocs, doc, getDoc, setDoc, updateDoc, runTransaction, writeBatch, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 $("#lo").onclick = logout;
 const SKILLS = ["Social media", "Surveys", "Sign-ups", "App testing", "Data entry", "Writing", "Design", "Translation"];
 const s = await boot("worker");
+if (s && s.profile) bell(s.user.uid);
 
 let tab = "tasks";
 const NAV = [["tasks", "📋", "Tasks"], ["work", "✅", "My work"], ["wallet", "💰", "Wallet"], ["me", "👤", "Profile"]];
@@ -28,7 +30,7 @@ function shell(){
     wallet: () => `<h1>Wallet</h1><div id="wb"><p class="sub">Loading...</p></div>`,
     me: () => `<h1>Profile</h1><label>Name</label><input id="pn" value="${esc(p.name)}"><label>Phone</label><input id="pp" value="${esc(p.phone)}"><label>Email</label><input value="${esc(p.email)}" disabled>
       <p class="err" id="pe"></p><button class="gold" id="ps" style="width:100%">Save changes</button>
-      <h2>Invite friends</h2><p class="sub">Your referral code: <b style="color:var(--gold)">${esc(p.referralCode)}</b></p>
+      <h2>Invite friends</h2><p class="sub">Earn a bonus when a friend you invite completes 10 approved tasks.</p><p class="sub">Your referral code: <b style="color:var(--gold)">${esc(p.referralCode)}</b></p>
       <div class="row" style="display:flex;gap:8px;margin-top:8px"><button class="alt" id="cp">Copy link</button><button id="wa">Share on WhatsApp</button></div>
       <h2>Plan</h2><div class="wcard"><b>Free</b><p>3 tasks a day. Members get unlimited tasks.</p></div>`
   };
