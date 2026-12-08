@@ -16,7 +16,7 @@ import { collection, getDocs, getDoc, doc, setDoc, updateDoc, deleteDoc, serverT
 $("#lo").onclick = logout;
 const DEF_SET = { commissionPct: 30, freeDailyTasks: 3, minWithdrawal: 5, referralReward: 5, feeDaily: 20, feeWeekly: 100, feeMonthly: 300, holdHours: 24 };
 const DEF_CATS = [["follow", "Follow or subscribe", "➕", 24], ["like", "Like or share", "👍", 24], ["comment", "Comment", "💬", 24], ["visit", "Visit a page or app", "🔗", 24], ["signup", "Sign-up", "📝", 24], ["survey", "Survey", "📋", 24]];
-let me = null, users = [], apps = {}, cats = [], tasks = [], settings = { ...DEF_SET }, view = "workers", filter = "pending", tfilter = "all", rfilter = "submitted", ofilter = "pending", pfilter = "requested", subs = [], ledger = [];
+let me = null, users = [], apps = {}, cats = [], tasks = [], settings = { ...DEF_SET }, view = "workers", filter = "pending", tfilter = "all", rfilter = "submitted", rp = "7", ofilter = "pending", pfilter = "requested", subs = [], ledger = [];
 const num = v => Number(v) || 0;
 const reward = (b, c, n) => n > 0 ? Math.floor(num(b) * (100 - num(c)) / 100 / n * 100) / 100 : 0;
 const kes = n => { n = Math.round(num(n) * 100) / 100; return "KES " + (n % 1 ? n.toFixed(2) : n.toLocaleString()); };
@@ -67,11 +67,11 @@ async function setStatus(u, status, note){
 function shell(inner){
   $("#lo").style.display = "";
   const t = (k, l) => `<button data-v="${k}" class="${view === k ? "on" : ""}">${l}</button>`;
-  $("#app").innerHTML = `<div class="tabs">${t("workers", "Workers")}${t("orders", "Orders")}${t("reviews", "Reviews")}${t("money", "Money")}${t("payouts", "Payouts")}${t("tasks", "Tasks")}${t("settings", "Settings")}</div>${inner}`;
+  $("#app").innerHTML = `<div class="tabs mtabs">${t("workers", "Workers")}${t("orders", "Orders")}${t("reviews", "Reviews")}${t("money", "Money")}${t("payouts", "Payouts")}${t("reports", "Reports")}${t("tasks", "Tasks")}${t("settings", "Settings")}</div>${inner}`;
   document.querySelectorAll("[data-v]").forEach(b => b.onclick = () => { view = b.dataset.v; draw(); });
   refreshCounts();
 }
-function draw(){ ({ workers: drawWorkers, orders: drawOrders, reviews: drawReviews, money: drawMoney, payouts: drawPayouts, tasks: drawTasks, settings: drawSettings })[view](); }
+function draw(){ ({ workers: drawWorkers, orders: drawOrders, reviews: drawReviews, money: drawMoney, payouts: drawPayouts, reports: drawReports, tasks: drawTasks, settings: drawSettings })[view](); }
 
 /* ---------- Workers ---------- */
 function drawWorkers(){
@@ -151,6 +151,38 @@ Your profile page</textarea>
       positions: n, positionsTaken: 0, budget: b, commissionPct: m, reward: r, deadline: $("#t_d").value, fundedRef: $("#t_f").value.trim().toUpperCase(), status: "draft", createdAtMs: Date.now(), createdAt: serverTimestamp() };
     try { await setDoc(doc(collection(db, "tasks")), data); toast("Draft saved"); tfilter = "draft"; refresh(); } catch (e) { console.error(e); $("#er").textContent = friendly(e); }
   };
+}
+
+/* ---------- Reports (Phase 12) ---------- */
+async function drawReports(){
+  shell(`<p class="sub">Loading...</p>`);
+  let led, ords, wds, asg;
+  try { [led, ords, wds, asg] = await Promise.all(["ledger", "orders", "withdrawals", "taskAssignments"].map(c => getDocs(collection(db, c)).then(r => r.docs.map(d => ({ id: d.id, ...d.data() }))))); }
+  catch (e) { console.error(e); return shell(`<div class="note">${esc(friendly(e))}</div>`); }
+  const now = Date.now(), from = rp === "all" ? 0 : rp === "1" ? new Date(now + 10800000).setUTCHours(0, 0, 0, 0) - 10800000 : now - Number(rp) * 86400000;
+  const inP = ms => (ms || 0) >= from, day = ms => new Date((ms || 0) + 10800000).toISOString().slice(0, 10), sum = (l, f = x => x) => l.reduce((x, e) => x + num(f(e)), 0);
+  const live = t => t.status === "published" || t.status === "closed";
+  const funded = tasks.filter(t => live(t) && inP(t.createdAtMs));
+  const moneyIn = sum(funded, t => t.budget), toWorkers = sum(funded, t => num(t.reward) * num(t.positions)), share = moneyIn - toWorkers;
+  const earned = sum(led.filter(e => e.type === "earning" && inP(e.createdAtMs)), e => e.amount);
+  const rev = sum(led.filter(e => e.type === "reversal" && inP(e.createdAtMs)), e => e.amount), adj = sum(led.filter(e => (e.type === "adjustment" || e.type === "referral") && inP(e.createdAtMs)), e => e.amount);
+  const paid = -sum(led.filter(e => e.type === "withdrawal" && inP(e.createdAtMs)), e => e.amount);
+  const owed = sum(led, e => e.amount), asked = wds.filter(w => w.status === "requested");
+  const reserved = sum(tasks.filter(t => t.status === "published"), t => num(t.reward) * Math.max(0, num(t.positions) - num(t.positionsTaken)));
+  const cnt = (l, f) => l.filter(f).length, U = users.filter(u => u.role === "worker");
+  const days = Array.from({ length: 7 }, (_, i) => day(now - i * 86400000));
+  const row = d => { const e = led.filter(x => day(x.createdAtMs) === d);
+    return `<tr><td>${d.slice(5)}</td><td>${cnt(e, x => x.type === "earning")}</td><td>${kes(sum(e.filter(x => x.type === "earning"), x => x.amount))}</td><td>${kes(sum(tasks.filter(t => live(t) && day(t.createdAtMs) === d), t => t.budget))}</td><td>${kes(-sum(e.filter(x => x.type === "withdrawal"), x => x.amount))}</td></tr>`; };
+  const P = (k, l) => `<button data-rp="${k}" class="${rp === k ? "on" : ""}">${l}</button>`, st = (b, l) => `<div class="stat"><b>${b}</b>${l}</div>`;
+  shell(`<div class="tabs">${P("1", "Today")}${P("7", "7 days")}${P("30", "30 days")}${P("all", "All time")}</div>
+    <h2 style="margin-top:0">Money</h2><div class="stats">${st(kes(moneyIn), "Customers paid (tasks live)")}${st(kes(share), "24PCM share")}${st(kes(toWorkers), "Set aside for workers")}${st(kes(reserved), "Not yet taken (live tasks)")}</div>
+    <h2>Workers</h2><div class="stats">${st(kes(earned), "Earned")}${st(kes(paid), "Paid out")}${st(kes(rev + adj), "Reversals and bonuses")}${st(kes(owed), "Owed to workers now")}</div>
+    <p class="sub">Payout requests waiting: ${asked.length} (${kes(sum(asked, w => w.amount))}).</p>
+    <h2>Activity</h2><div class="stats">${st(cnt(U, u => u.status === "active"), "Active workers")}${st(cnt(U, u => u.status === "pending"), "Workers waiting")}${st(cnt(users, u => u.role === "customer"), "Customers")}${st(cnt(ords, o => o.status === "pending"), "Orders to confirm")}</div>
+    <div class="stats">${st(cnt(asg, a => a.status === "accepted"), "Tasks in progress")}${st(cnt(asg, a => a.status === "submitted"), "Proofs to review")}${st(cnt(asg, a => a.status === "approved"), "Approved tasks")}${st(cnt(asg, a => a.status === "rejected"), "Rejected tasks")}</div>
+    <h2>Last 7 days</h2><div class="tablewrap"><table><tr><th>Day</th><th>Done</th><th>Earned</th><th>Paid in</th><th>Paid out</th></tr>${days.map(row).join("")}</table></div>
+    <p class="sub" style="margin-top:10px">"Paid in" is the customer budget of tasks that went live that day. "Owed to workers now" is the total of all wallets (held and available).</p>`);
+  document.querySelectorAll("[data-rp]").forEach(b => b.onclick = () => { rp = b.dataset.rp; drawReports(); });
 }
 
 /* ---------- Orders (Phase 10) ---------- */
