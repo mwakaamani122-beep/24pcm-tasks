@@ -14,8 +14,8 @@ import { db } from "./firebase.js";
 import { ADMIN_EMAIL, waitUser, login, createAdminAccount, logout, friendly, toast, esc, $ } from "./auth.js";
 import { collection, getDocs, getDoc, doc, setDoc, updateDoc, deleteDoc, serverTimestamp, query, where, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 $("#lo").onclick = logout;
-const DEF_SET = { commissionPct: 30, freeDailyTasks: 3, minWithdrawal: 5, referralReward: 5, feeDaily: 20, feeWeekly: 100, feeMonthly: 300 };
-const DEF_CATS = [["follow", "Follow or subscribe", "➕", 72], ["like", "Like or share", "👍", 72], ["comment", "Comment", "💬", 72], ["visit", "Visit a page or app", "🔗", 24], ["signup", "Sign-up", "📝", 24], ["survey", "Survey", "📋", 24]];
+const DEF_SET = { commissionPct: 30, freeDailyTasks: 3, minWithdrawal: 5, referralReward: 5, feeDaily: 20, feeWeekly: 100, feeMonthly: 300, holdHours: 24 };
+const DEF_CATS = [["follow", "Follow or subscribe", "➕", 24], ["like", "Like or share", "👍", 24], ["comment", "Comment", "💬", 24], ["visit", "Visit a page or app", "🔗", 24], ["signup", "Sign-up", "📝", 24], ["survey", "Survey", "📋", 24]];
 let me = null, users = [], apps = {}, cats = [], tasks = [], settings = { ...DEF_SET }, view = "workers", filter = "pending", tfilter = "all", rfilter = "submitted", pfilter = "requested", subs = [], ledger = [];
 const num = v => Number(v) || 0;
 const reward = (b, c, n) => n > 0 ? Math.floor(num(b) * (100 - num(c)) / 100 / n * 100) / 100 : 0;
@@ -141,20 +141,21 @@ async function drawReviews(){
     (subs.map(x => `<div class="wcard"><div class="top"><b>${esc(x.title)}</b><span class="badge ok">${kes(x.reward)}</span></div>
       <p>Worker: ${esc(x.workerName)}${x.proofText ? " · Note: " + esc(x.proofText) : ""}</p>
       ${(x.proofImages || [x.proofImage]).map((im, i) => `<p style="margin:10px 0 2px"><b>${i + 1}. ${esc((x.proofLabels || [])[i] || "Screenshot")}</b></p><img src="${im}" style="max-width:100%;border-radius:10px">`).join("")}
-      ${x.status === "submitted" ? `<div style="display:flex;gap:8px;margin-top:8px"><button class="gold" data-ap="${x.id}" style="flex:1">Approve</button><button class="alt" data-rj="${x.id}" style="flex:1">Reject</button></div>` : (x.reviewNote ? `<p>Reason: ${esc(x.reviewNote)}</p>` : "")}</div>`).join("")
+      ${x.status === "submitted" ? `<div style="display:flex;gap:8px;margin-top:8px"><button class="gold" data-ap="${x.id}" style="flex:1">Approve</button><button data-an="${x.id}" style="flex:1">Approve + pay now</button><button class="alt" data-rj="${x.id}" style="flex:1">Reject</button></div>` : (x.reviewNote ? `<p>Reason: ${esc(x.reviewNote)}</p>` : "")}</div>`).join("")
     || `<div class="banner"><b>Nothing here</b><p class="sub" style="margin-top:4px">No proofs in this list.</p></div>`));
   document.querySelectorAll("[data-rf]").forEach(b => b.onclick = () => { rfilter = b.dataset.rf; drawReviews(); });
   document.querySelectorAll("[data-ap]").forEach(b => b.onclick = () => review(subs.find(x => x.id === b.dataset.ap), true));
+  document.querySelectorAll("[data-an]").forEach(b => b.onclick = () => review(subs.find(x => x.id === b.dataset.an), true, true));
   document.querySelectorAll("[data-rj]").forEach(b => b.onclick = () => review(subs.find(x => x.id === b.dataset.rj), false));
 }
-async function review(x, ok){
+async function review(x, ok, now0){
   let note = "";
   if (!ok) { note = (prompt("Reason for rejecting (the worker will see this):") || "").trim(); if (!note) return toast("A reason is needed."); }
   else if (!confirm("Approve this proof for " + x.workerName + "?")) return;
   try {
     const b = writeBatch(db), st = ok ? "approved" : "rejected";
     if (ok) {
-      const as = await getDoc(doc(db, "taskAssignments", x.id)), hold = (as.exists() && as.data().holdHours) || 24, now = Date.now();
+      const hold = now0 ? 0 : (num(settings.holdHours) || 24), now = Date.now();
       b.set(doc(db, "ledger", "earn_" + x.id), { workerId: x.workerId, type: "earning", amount: x.reward, title: x.title, note: "", assignmentId: x.id, availableAtMs: now + hold * 3600000, createdAtMs: now, createdBy: me.email });
     }
     b.update(doc(db, "submissions", x.id), { status: st, reviewNote: note, reviewedAt: serverTimestamp() });
@@ -181,8 +182,9 @@ async function drawMoney(){
     <p class="err" id="m_e"></p><button class="gold" id="m_s" style="width:100%">Save entry</button>
     <h2>Recent entries</h2>${ledger.slice(0, 40).map(e => `<div class="wcard"><div class="top"><b>${esc(nm(e.workerId))}</b><span class="badge ${e.amount < 0 ? "bad" : "ok"}">${e.amount < 0 ? "-" : "+"}${kes(Math.abs(e.amount))}</span></div>
       <p>${esc(e.type)}${e.title ? " · " + esc(e.title) : ""}${e.note ? " · " + esc(e.note) : ""} · ${new Date(e.createdAtMs || 0).toLocaleDateString()}</p>
-      ${e.type === "earning" && !rev.has("rev_" + e.id) ? `<button class="alt" data-rv="${e.id}" style="margin-top:6px">Reverse this earning</button>` : ""}</div>`).join("")}`);
+      ${e.type === "earning" && (e.availableAtMs || 0) > now && !rev.has("rev_" + e.id) ? `<button data-rl="${e.id}" style="margin:6px 8px 0 0">Release now</button>` : ""}${e.type === "earning" && !rev.has("rev_" + e.id) ? `<button class="alt" data-rv="${e.id}" style="margin-top:6px">Reverse this earning</button>` : ""}</div>`).join("")}`);
   const put = async (id, data) => { try { await setDoc(doc(db, "ledger", id), { ...data, createdAtMs: Date.now(), createdBy: me.email }); toast("Saved"); drawMoney(); } catch (e) { console.error(e); toast(e.code === "permission-denied" ? "Not allowed. Already reversed?" : friendly(e)); } };
+  document.querySelectorAll("[data-rl]").forEach(b => b.onclick = async () => { if (!confirm("Release this money to the worker now?")) return; try { await updateDoc(doc(db, "ledger", b.dataset.rl), { availableAtMs: Date.now() }); toast("Released"); drawMoney(); } catch (e) { console.error(e); toast(friendly(e)); } });
   document.querySelectorAll("[data-rv]").forEach(b => b.onclick = () => {
     const e = ledger.find(x => x.id === b.dataset.rv), note = (prompt("Reason for reversing (for example: unfollowed):") || "").trim(); if (!note) return toast("A reason is needed.");
     put("rev_" + e.id, { workerId: e.workerId, type: "reversal", amount: -e.amount, title: e.title || "", note, assignmentId: e.assignmentId || "", availableAtMs: 0 });
@@ -233,9 +235,9 @@ async function drawPayouts(){
 function drawSettings(){
   const f = (k, l) => `<label>${l}</label><input id="s_${k}" type="number" min="0" value="${settings[k]}">`;
   shell(`<h2 style="margin-top:0">Platform settings</h2>${f("commissionPct", "Default commission % (24PCM share)")}${f("freeDailyTasks", "Free tasks per day")}${f("minWithdrawal", "Minimum withdrawal (KES)")}${f("referralReward", "Referral reward (KES)")}
-    ${f("feeDaily", "Daily membership (KES)")}${f("feeWeekly", "Weekly membership (KES)")}${f("feeMonthly", "Monthly membership (KES)")}
+    ${f("feeDaily", "Daily membership (KES)")}${f("feeWeekly", "Weekly membership (KES)")}${f("feeMonthly", "Monthly membership (KES)")}${f("holdHours", "Hold before worker money is available (hours). You can release earlier.")}
     <button class="gold" id="ss" style="width:100%">Save settings</button>
-    <h2>Categories</h2>${cats.map(c => `<div class="wcard"><div class="top"><b>${esc(c.emoji)} ${esc(c.name)}</b><span class="badge">hold ${c.holdHours}h</span></div></div>`).join("") || `<p class="sub">None yet.</p>`}
+    <h2>Categories</h2>${cats.map(c => `<div class="wcard"><div class="top"><b>${esc(c.emoji)} ${esc(c.name)}</b></div></div>`).join("") || `<p class="sub">None yet.</p>`}
     ${cats.length ? "" : `<button id="dc" style="margin-bottom:12px">Add default categories</button>`}
     <h2>Add a category</h2><label>Name</label><input id="c_n"><label>Emoji</label><input id="c_e" value="⭐"><label>Hold before money is released (hours)</label><input id="c_h" type="number" value="24">
     <button class="alt" id="ac">Add category</button>`);
