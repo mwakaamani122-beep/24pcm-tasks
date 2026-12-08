@@ -32,7 +32,7 @@ function shell(){
       <p class="err" id="pe"></p><button class="gold" id="ps" style="width:100%">Save changes</button>
       <h2>Invite friends</h2><p class="sub">Earn a bonus when a friend you invite completes 10 approved tasks.</p><p class="sub">Your referral code: <b style="color:var(--gold)">${esc(p.referralCode)}</b></p>
       <div class="row" style="display:flex;gap:8px;margin-top:8px"><button class="alt" id="cp">Copy link</button><button id="wa">Share on WhatsApp</button></div>
-      <h2>Plan</h2><div class="wcard"><b>Free</b><p>3 tasks a day. Members get unlimited tasks.</p></div>`
+      <h2>Membership</h2><div id="mp"><p class="sub">Loading...</p></div>`
   };
   $("#app").innerHTML = pane[tab]() + `<nav class="bnav">${NAV.map(([k, i, l]) => `<button data-n="${k}" class="${tab === k ? "on" : ""}"><span>${i}</span>${l}</button>`).join("")}</nav>`;
   document.querySelectorAll("[data-n]").forEach(b => b.onclick = () => { tab = b.dataset.n; shell(); window.scrollTo(0, 0); });
@@ -40,6 +40,7 @@ function shell(){
   if (tab === "work") loadWork();
   if (tab === "wallet") loadWallet();
   if (tab === "me") {
+    loadPlan();
     $("#ps").onclick = async () => {
       const name = $("#pn").value.trim(), phone = $("#pp").value.replace(/\s/g, ""); $("#pe").textContent = "";
       if (name.length < 2) return $("#pe").textContent = "Enter your name.";
@@ -61,7 +62,7 @@ function fmt(text){
 }
 const TODAY = () => Math.floor(Date.now() / 86400000);
 async function loadTasks(){
-  let list = [], mine = new Set(), used = 0, limit = 3, member = false;
+  let list = [], mine = new Set(), used = 0, limit = 3, member = false, chan = "", grp = "";
   try {
     const uid = s.user.uid;
     const [ts, asg, ctr, set, mem] = await Promise.all([
@@ -76,9 +77,11 @@ async function loadTasks(){
     if (set.exists() && set.data().freeDailyTasks != null) limit = set.data().freeDailyTasks;
     member = !!(mem && mem.exists && mem.exists() && mem.data().until && mem.data().until.toMillis && mem.data().until.toMillis() > Date.now());
     list = ts.docs.map(d => ({ id: d.id, ...d.data() })).filter(t => (t.positionsTaken || 0) < t.positions && !mine.has(t.id));
+    chan = set.exists() ? (set.data().channelLink || "") : "";
+    if (member) { try { const g = await getDoc(doc(db, "memberLinks", "main")); grp = g.exists() ? (g.data().groupLink || "") : ""; } catch (e) { console.error(e); } }
   } catch (e) { console.error(e); $("#tl").innerHTML = `<div class="note">${esc(friendly(e))}</div>`; return; }
   const full = !member && used >= limit;
-  $("#tl").innerHTML = `<div class="note" style="border-color:var(--line);color:var(--mut)">${member ? "Member: no daily limit." : `Today: ${used} of ${limit} free tasks used.`}</div>` + (list.map(t => `<div class="wcard"><div class="top"><b>${esc(t.emoji || "")} ${esc(t.title)}</b><span class="badge ok">${kes(t.reward)}</span></div>
+  $("#tl").innerHTML = `<div class="note" style="border-color:var(--line);color:var(--mut)">${member ? "Member: no daily limit." : `Today: ${used} of ${limit} free tasks used.`}</div>` + (chan ? `<a class="wcard" href="${esc(chan)}" target="_blank" rel="noopener" style="display:block;text-decoration:none;color:var(--tx)"><b>📣 Follow our WhatsApp channel</b><p>Be the first to see new tasks and updates.</p></a>` : "") + (grp ? `<a class="wcard" href="${esc(grp)}" target="_blank" rel="noopener" style="display:block;text-decoration:none;color:var(--tx);border-color:var(--gold)"><b>⭐ Members group</b><p>Join the members-only group.</p></a>` : "") + (list.map(t => `<div class="wcard"><div class="top"><b>${esc(t.emoji || "")} ${esc(t.title)}</b><span class="badge ok">${kes(t.reward)}</span></div>
     <p>${esc(t.categoryName)} · ${t.positions - (t.positionsTaken || 0)} spots left${t.deadline ? " · until " + esc(t.deadline) : ""}</p>
     <details style="margin-top:8px"><summary class="sub" style="cursor:pointer">See details</summary>
     <h2 style="font-size:14px;margin:10px 0 2px">What to do</h2>${fmt(t.instructions) || "<p>No extra instructions.</p>"}${t.link ? `<p style="margin:8px 0"><a href="${esc(t.link)}" target="_blank" rel="noopener">Open the link</a></p>` : ""}${t.evidenceRequired ? `<h2 style="font-size:14px;margin:10px 0 2px">Proof to upload</h2>${fmt(t.evidenceRequired)}` : ""}</details>
@@ -168,6 +171,31 @@ async function proofForm(a){
       await batch.commit(); toast("Proof sent"); loadWork();
     } catch (e) { console.error(e); $("#pe").textContent = e.code === "permission-denied" ? "Not allowed. You may have already sent proof for this task." : friendly(e); $("#ps2").disabled = false; }
   };
+}
+const PLANS = { daily: ["Daily", 1], weekly: ["Weekly", 7], monthly: ["Monthly", 30] };
+async function loadPlan(){
+  const uid = s.user.uid; let mem = null, set = {}, reqs = [];
+  try {
+    const [m, st, rq] = await Promise.all([getDoc(doc(db, "memberships", uid)).catch(() => null), getDoc(doc(db, "platformSettings", "main")), getDocs(query(collection(db, "membershipRequests"), where("workerId", "==", uid)))]);
+    mem = m && m.exists() ? m.data() : null; set = st.exists() ? st.data() : {}; reqs = rq.docs.map(d => d.data());
+  } catch (e) { console.error(e); $("#mp").innerHTML = `<div class="note">${esc(friendly(e))}</div>`; return; }
+  const until = mem && mem.until && mem.until.toMillis ? mem.until.toMillis() : 0, active = until > Date.now(), open = reqs.find(x => x.status === "pending");
+  const fee = { daily: set.feeDaily || 20, weekly: set.feeWeekly || 100, monthly: set.feeMonthly || 300 };
+  $("#mp").innerHTML = `<div class="wcard"><b>${active ? "⭐ Member" : "Free"}</b><p>${active ? "No daily task limit until " + new Date(until).toLocaleString() + "." : "Up to " + (set.freeDailyTasks || 3) + " tasks a day. Members have no limit and can join the members group."}</p></div>
+    ${open ? `<div class="note" style="border-color:var(--gold);color:var(--gold)">Your ${PLANS[open.plan][0]} membership payment (${esc(open.mpesaCode)}) is waiting for 24PCM to confirm.</div>` :
+      `<div class="chips">${Object.keys(PLANS).map(k => `<button data-pl="${k}">${PLANS[k][0]} ${kes(fee[k])}</button>`).join("")}</div><div id="pf2"></div>`}`;
+  document.querySelectorAll("[data-pl]").forEach(b => b.onclick = () => {
+    const k = b.dataset.pl; document.querySelectorAll("[data-pl]").forEach(x => x.className = x === b ? "on" : "");
+    $("#pf2").innerHTML = `<div class="banner" style="margin-top:10px"><b>How to pay</b><p class="sub" style="margin-top:4px">Send ${kes(fee[k])} by M-Pesa (Pochi la Biashara) to <b style="color:var(--gold)">0740185347</b>, then paste the M-Pesa code.</p></div>
+      <label>M-Pesa code</label><input id="mc" maxlength="12" placeholder="e.g. SHK7ABC123" style="text-transform:uppercase"><p class="err" id="me2"></p><button class="gold" id="mb" style="width:100%">Send for confirmation</button>`;
+    $("#mb").onclick = async () => {
+      const code = $("#mc").value.trim().toUpperCase().replace(/\s/g, ""); $("#me2").textContent = "";
+      if (!/^[A-Z0-9]{8,12}$/.test(code)) return $("#me2").textContent = "Enter the M-Pesa code from your payment message.";
+      $("#mb").disabled = true;
+      try { await setDoc(doc(db, "membershipRequests", "mem_" + code), { workerId: uid, workerName: s.profile.name, plan: k, amount: fee[k], mpesaCode: code, status: "pending", createdAtMs: Date.now() }); toast("Sent. 24PCM will confirm soon."); loadPlan(); }
+      catch (e) { console.error(e); $("#me2").textContent = e.code === "permission-denied" ? "Not allowed. This M-Pesa code may already be used." : friendly(e); $("#mb").disabled = false; }
+    };
+  });
 }
 async function loadWallet(){
   let list = [], wds = [], minW = 5, holdH = 24;
