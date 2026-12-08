@@ -10,11 +10,77 @@
 <header><div class="logo">24<b>PCM</b> <span class="sub" style="font-weight:400;font-size:13px">Customer</span></div><button class="alt" id="lo">Log out</button></header>
 <div class="wrap" id="app"><p class="sub">Loading...</p></div>
 <script type="module">
-import { boot, logout, esc, $ } from "./auth.js";
+import { db } from "./firebase.js";
+import { boot, logout, friendly, toast, esc, $ } from "./auth.js";
+import { collection, query, where, getDocs, getDoc, doc, setDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 $("#lo").onclick = logout;
-const s = await boot("customer");
-if (s) $("#app").innerHTML = `<h1>Hello, ${esc(s.profile.name)}</h1><p class="sub">Your customer account is ready.</p>
-  <div class="banner"><b>Task orders are coming soon</b><p class="sub" style="margin-top:4px">You will place a task request here, pay by M-Pesa and paste the code.</p></div>`;
+const PAY = "0740185347", s = await boot("customer");
+const kes = n => { n = Math.round(Number(n || 0) * 100) / 100; return "KES " + (n % 1 ? n.toFixed(2) : n.toLocaleString()); };
+let tab = "orders";
+const NAV = [["orders", "📦", "My orders"], ["new", "➕", "New order"], ["me", "👤", "Profile"]];
+function shell(){
+  const pane = { orders: `<h1>My orders</h1><div id="ol"><p class="sub">Loading...</p></div>`, new: `<h1>New task order</h1><div id="nf"><p class="sub">Loading...</p></div>`,
+    me: `<h1>Profile</h1><div class="wcard"><b>${esc(s.profile.name)}</b><p>${esc(s.profile.phone)}</p><p>${esc(s.profile.email)}</p></div><p class="sub" style="margin-top:12px">Need help? Contact 24PCM on WhatsApp.</p>` };
+  $("#app").innerHTML = pane[tab] + `<nav class="bnav">${NAV.map(([k, i, l]) => `<button data-n="${k}" class="${tab === k ? "on" : ""}"><span>${i}</span>${l}</button>`).join("")}</nav>`;
+  document.querySelectorAll("[data-n]").forEach(b => b.onclick = () => { tab = b.dataset.n; shell(); window.scrollTo(0, 0); });
+  if (tab === "orders") loadOrders();
+  if (tab === "new") newForm();
+}
+async function loadOrders(){
+  let list = [];
+  try { list = (await getDocs(query(collection(db, "orders"), where("customerId", "==", s.user.uid)))).docs.map(d => ({ id: d.id, ...d.data() })); }
+  catch (e) { console.error(e); $("#ol").innerHTML = `<div class="note">${esc(friendly(e))}</div>`; return; }
+  list.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+  const tasks = {};
+  await Promise.all(list.filter(o => o.taskId).map(async o => { try { const t = await getDoc(doc(db, "tasks", o.taskId)); if (t.exists()) tasks[o.id] = t.data(); } catch (e) { console.error(e); } }));
+  const L = { pending: ["Checking payment", "gold"], approved: ["Live", "ok"], rejected: ["Not accepted", "bad"] };
+  $("#ol").innerHTML = list.map(o => { const l = L[o.status] || [o.status, ""], t = tasks[o.id];
+    return `<div class="wcard"><div class="top"><b>${esc(o.emoji || "")} ${esc(o.title)}</b><span class="badge ${l[1]}">${l[0]}</span></div>
+    <p>${o.positions} workers · ${kes(o.budget)} · M-Pesa ${esc(o.mpesaCode)}</p>
+    ${o.status === "pending" ? `<p>24PCM is confirming your payment. Your task goes live as soon as it is confirmed.</p>` : ""}
+    ${o.status === "approved" ? `<p>Your task is live for workers.${t ? " " + (t.positionsTaken || 0) + " of " + t.positions + " workers have taken it." : ""}</p>` : ""}
+    ${o.status === "rejected" ? `<div class="note">Reason: ${esc(o.note || "Contact 24PCM")}. Contact 24PCM on WhatsApp if you already paid.</div>` : ""}</div>`; }).join("")
+    || `<div class="banner"><b>No orders yet</b><p class="sub" style="margin-top:4px">Tap New order to get workers doing your task.</p></div>`;
+}
+async function newForm(){
+  let cats = [], comm = 30;
+  try {
+    cats = (await getDocs(collection(db, "categories"))).docs.map(d => ({ id: d.id, ...d.data() })).filter(c => c.active !== false);
+    const st = await getDoc(doc(db, "platformSettings", "main")); if (st.exists() && st.data().commissionPct != null) comm = Number(st.data().commissionPct);
+  } catch (e) { console.error(e); }
+  if (!cats.length) return $("#nf").innerHTML = `<div class="note">Orders are not open yet. Please check back soon.</div>`;
+  $("#nf").innerHTML = `<label>What do you need?</label><select id="o_c">${cats.map(c => `<option value="${c.id}">${esc(c.emoji)} ${esc(c.name)}</option>`).join("")}</select>
+    <label>Title</label><input id="o_t" maxlength="100" placeholder="e.g. Follow my Facebook page">
+    <label>Link (page, channel or site)</label><input id="o_l" maxlength="300" placeholder="https://...">
+    <label>What should the worker do? (one step per line)</label><textarea id="o_i" rows="4" maxlength="2000" placeholder="1. Open the link&#10;2. Tap Follow"></textarea>
+    <label>Screenshots workers must send (one per line, up to 3)</label><textarea id="o_p" rows="3">Screenshot before you follow
+Screenshot after you follow
+Screenshot of your profile</textarea>
+    <label>How many workers?</label><input id="o_n" type="number" min="1" max="1000" value="20">
+    <label>Total you will pay (KES)</label><input id="o_b" type="number" min="1" value="60">
+    <p class="sub" id="o_e2"></p>
+    <div class="banner"><b>How to pay</b><p class="sub" style="margin-top:4px">Send the total by M-Pesa (Pochi la Biashara) to <b style="color:var(--gold)">${PAY}</b>, then paste the M-Pesa code you receive.</p></div>
+    <label>M-Pesa code</label><input id="o_m" maxlength="12" placeholder="e.g. SHK7ABC123" style="text-transform:uppercase">
+    <p class="err" id="o_er"></p><button class="gold" id="o_s" style="width:100%">Send order</button>`;
+  const est = () => { const n = Math.floor(Number($("#o_n").value)), b = Number($("#o_b").value), r = n > 0 ? Math.floor(b * (100 - comm) / 100 / n * 100) / 100 : 0; $("#o_e2").innerHTML = `Each worker earns about <b style="color:var(--gold)">${kes(r)}</b>.${r < 0.5 ? " That is too low. Raise the total or lower the workers." : ""}`; return r; };
+  ["o_n", "o_b"].forEach(i => $("#" + i).oninput = est); est();
+  $("#o_s").onclick = async () => {
+    const c = cats.find(x => x.id === $("#o_c").value), title = $("#o_t").value.trim(), n = Math.floor(Number($("#o_n").value)), b = Number($("#o_b").value), code = $("#o_m").value.trim().toUpperCase().replace(/\s/g, ""), steps = $("#o_p").value.split("\n").map(x => x.trim()).filter(Boolean).slice(0, 3);
+    $("#o_er").textContent = "";
+    if (title.length < 3) return $("#o_er").textContent = "Enter a title.";
+    if (!$("#o_i").value.trim()) return $("#o_er").textContent = "Tell workers what to do.";
+    if (!steps.length) return $("#o_er").textContent = "Add at least one screenshot line.";
+    if (!(n >= 1) || !(b >= 1)) return $("#o_er").textContent = "Workers and total must be at least 1.";
+    if (est() < 0.5) return $("#o_er").textContent = "Each worker would earn too little. Raise the total or lower the workers.";
+    if (!/^[A-Z0-9]{8,12}$/.test(code)) return $("#o_er").textContent = "Enter the M-Pesa code from your payment message.";
+    $("#o_s").disabled = true;
+    try {
+      await setDoc(doc(db, "orders", "mp_" + code), { customerId: s.user.uid, customerName: s.profile.name, customerPhone: s.profile.phone, title, categoryId: c.id, categoryName: c.name, emoji: c.emoji || "", instructions: $("#o_i").value.trim(), link: $("#o_l").value.trim(), proofSteps: steps, positions: n, budget: b, mpesaCode: code, status: "pending", createdAtMs: Date.now() });
+      toast("Order sent"); tab = "orders"; shell();
+    } catch (e) { console.error(e); $("#o_er").textContent = e.code === "permission-denied" ? "Not allowed. This M-Pesa code may already be used." : friendly(e); $("#o_s").disabled = false; }
+  };
+}
+if (s) shell();
 </script>
 </body>
 </html>
