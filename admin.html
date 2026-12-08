@@ -16,7 +16,7 @@ import { collection, getDocs, getDoc, doc, setDoc, updateDoc, deleteDoc, serverT
 $("#lo").onclick = logout;
 const DEF_SET = { commissionPct: 30, freeDailyTasks: 3, minWithdrawal: 5, referralReward: 5, feeDaily: 20, feeWeekly: 100, feeMonthly: 300, holdHours: 24 };
 const DEF_CATS = [["follow", "Follow or subscribe", "➕", 24], ["like", "Like or share", "👍", 24], ["comment", "Comment", "💬", 24], ["visit", "Visit a page or app", "🔗", 24], ["signup", "Sign-up", "📝", 24], ["survey", "Survey", "📋", 24]];
-let me = null, users = [], apps = {}, cats = [], tasks = [], settings = { ...DEF_SET }, view = "workers", filter = "pending", tfilter = "all", rfilter = "submitted", pfilter = "requested", subs = [], ledger = [];
+let me = null, users = [], apps = {}, cats = [], tasks = [], settings = { ...DEF_SET }, view = "workers", filter = "pending", tfilter = "all", rfilter = "submitted", ofilter = "pending", pfilter = "requested", subs = [], ledger = [];
 const num = v => Number(v) || 0;
 const reward = (b, c, n) => n > 0 ? Math.floor(num(b) * (100 - num(c)) / 100 / n * 100) / 100 : 0;
 const kes = n => { n = Math.round(num(n) * 100) / 100; return "KES " + (n % 1 ? n.toFixed(2) : n.toLocaleString()); };
@@ -46,10 +46,10 @@ async function setStatus(u, status, note){
 function shell(inner){
   $("#lo").style.display = "";
   const t = (k, l) => `<button data-v="${k}" class="${view === k ? "on" : ""}">${l}</button>`;
-  $("#app").innerHTML = `<div class="tabs">${t("workers", "Workers")}${t("reviews", "Reviews")}${t("money", "Money")}${t("payouts", "Payouts")}${t("tasks", "Tasks")}${t("settings", "Settings")}</div>${inner}`;
+  $("#app").innerHTML = `<div class="tabs">${t("workers", "Workers")}${t("orders", "Orders")}${t("reviews", "Reviews")}${t("money", "Money")}${t("payouts", "Payouts")}${t("tasks", "Tasks")}${t("settings", "Settings")}</div>${inner}`;
   document.querySelectorAll("[data-v]").forEach(b => b.onclick = () => { view = b.dataset.v; draw(); });
 }
-function draw(){ ({ workers: drawWorkers, reviews: drawReviews, money: drawMoney, payouts: drawPayouts, tasks: drawTasks, settings: drawSettings })[view](); }
+function draw(){ ({ workers: drawWorkers, orders: drawOrders, reviews: drawReviews, money: drawMoney, payouts: drawPayouts, tasks: drawTasks, settings: drawSettings })[view](); }
 
 /* ---------- Workers ---------- */
 function drawWorkers(){
@@ -129,6 +129,41 @@ Your profile page</textarea>
       positions: n, positionsTaken: 0, budget: b, commissionPct: m, reward: r, deadline: $("#t_d").value, fundedRef: $("#t_f").value.trim().toUpperCase(), status: "draft", createdAtMs: Date.now(), createdAt: serverTimestamp() };
     try { await setDoc(doc(collection(db, "tasks")), data); toast("Draft saved"); tfilter = "draft"; refresh(); } catch (e) { console.error(e); $("#er").textContent = friendly(e); }
   };
+}
+
+/* ---------- Orders (Phase 10) ---------- */
+async function drawOrders(){
+  shell(`<p class="sub">Loading...</p>`);
+  let list = [];
+  try { list = (await getDocs(query(collection(db, "orders"), where("status", "==", ofilter)))).docs.map(d => ({ id: d.id, ...d.data() })); }
+  catch (e) { console.error(e); return shell(`<div class="note">${esc(friendly(e))}</div>`); }
+  list.sort((x, y) => (y.createdAtMs || 0) - (x.createdAtMs || 0));
+  const tab = (k, l) => `<button data-of="${k}" class="${ofilter === k ? "on" : ""}">${l}</button>`;
+  shell(`<div class="tabs">${tab("pending", "To confirm")}${tab("approved", "Live")}${tab("rejected", "Rejected")}</div>` + (list.map(o => { const r = reward(o.budget, settings.commissionPct, o.positions);
+    return `<div class="wcard"><div class="top"><b>${esc(o.emoji)} ${esc(o.title)}</b><span class="badge ok">${kes(o.budget)}</span></div>
+      <p>Customer: ${esc(o.customerName)} · ${esc(o.customerPhone)}</p><p>${esc(o.categoryName)} · ${o.positions} workers · each earns ${kes(r)} (${settings.commissionPct}% to 24PCM)</p>
+      <p>M-Pesa code: <b style="color:var(--gold)">${esc(o.mpesaCode)}</b> (check it in your M-Pesa messages: amount ${kes(o.budget)})</p>
+      ${o.link ? `<p>Link: ${esc(o.link)}</p>` : ""}<p class="sub" style="white-space:pre-wrap">${esc(o.instructions)}</p><p class="sub">Screenshots: ${esc((o.proofSteps || []).join(" / "))}</p>
+      ${o.status === "rejected" && o.note ? `<p>Reason: ${esc(o.note)}</p>` : ""}
+      ${o.status === "pending" ? `<div style="display:flex;gap:8px;margin-top:8px"><button class="gold" data-oa="${o.id}" style="flex:1">Payment received: publish</button><button class="alt" data-orj="${o.id}" style="flex:1">Reject</button></div>` : ""}</div>`; }).join("")
+    || `<div class="banner"><b>Nothing here</b><p class="sub" style="margin-top:4px">No orders in this list.</p></div>`));
+  document.querySelectorAll("[data-of]").forEach(b => b.onclick = () => { ofilter = b.dataset.of; drawOrders(); });
+  document.querySelectorAll("[data-oa]").forEach(b => b.onclick = async () => {
+    const o = list.find(x => x.id === b.dataset.oa), r = reward(o.budget, settings.commissionPct, o.positions);
+    if (r < 0.5) return toast("Reward per worker is under KES 0.50.");
+    if (!confirm("Did you receive " + kes(o.budget) + " with code " + o.mpesaCode + "? Publish this task?")) return;
+    const cat = cats.find(c => c.id === o.categoryId), tid = "ord_" + o.id, t = Date.now();
+    try {
+      const bt = writeBatch(db);
+      bt.set(doc(db, "tasks", tid), { title: o.title, categoryId: o.categoryId, categoryName: o.categoryName, emoji: o.emoji || "", holdHours: (cat && cat.holdHours) || 24, instructions: o.instructions, link: o.link || "", evidenceRequired: "", proofSteps: o.proofSteps || ["Screenshot"], positions: o.positions, positionsTaken: 0, budget: o.budget, commissionPct: num(settings.commissionPct), reward: r, deadline: "", fundedRef: o.mpesaCode, ownerId: o.customerId, orderId: o.id, status: "published", createdAtMs: t, createdAt: serverTimestamp() });
+      bt.update(doc(db, "orders", o.id), { status: "approved", taskId: tid, note: "", processedAtMs: t });
+      await bt.commit(); toast("Task is live"); drawOrders();
+    } catch (e) { console.error(e); toast(friendly(e)); }
+  });
+  document.querySelectorAll("[data-orj]").forEach(b => b.onclick = async () => {
+    const o = list.find(x => x.id === b.dataset.orj), note = (prompt("Reason for rejecting (the customer will see this):") || "").trim(); if (!note) return toast("A reason is needed.");
+    try { await updateDoc(doc(db, "orders", o.id), { status: "rejected", note, processedAtMs: Date.now() }); toast("Rejected"); drawOrders(); } catch (e) { console.error(e); toast(friendly(e)); }
+  });
 }
 
 /* ---------- Reviews (Phase 7) ---------- */
