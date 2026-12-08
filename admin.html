@@ -43,6 +43,8 @@ async function refreshCounts(){
     const [o, r, p, mq] = await Promise.all([getDocs(query(collection(db, "orders"), where("status", "==", "pending"))), getDocs(query(collection(db, "taskAssignments"), where("status", "==", "submitted"))), getDocs(query(collection(db, "withdrawals"), where("status", "==", "requested"))), getDocs(query(collection(db, "membershipRequests"), where("status", "==", "pending")))]);
     const w = users.filter(u => u.role === "worker" && u.status === "pending").length, c = { workers: w, orders: o.docs.length, reviews: r.docs.length, payouts: p.docs.length, members: mq.docs.length }, L = { workers: "Workers", orders: "Orders", reviews: "Reviews", payouts: "Payouts", members: "Members" };
     document.querySelectorAll("[data-v]").forEach(b => { const k = b.dataset.v; if (L[k]) b.textContent = L[k] + (c[k] ? " (" + c[k] + ")" : ""); });
+    const last = window.__lastC; window.__lastC = c;
+    if (last && ["orders", "reviews", "payouts", "members"].includes(view) && last[view] !== c[view]) draw();
   } catch (e) { console.error(e); }
 }
 async function checkReferral(workerId){
@@ -389,6 +391,8 @@ me = await waitUser();
 if (!me) loginView();
 else if (me.email !== ADMIN_EMAIL) { $("#lo").style.display = ""; $("#app").innerHTML = `<div class="note">This account is not the admin account.</div>`; }
 else { try { await load(); draw(); } catch (e) { console.error(e); $("#lo").style.display = ""; $("#app").innerHTML = `<div class="note">${esc(friendly(e))}</div>`; } }
+
+setInterval(() => { if (!document.hidden) refreshCounts(); }, 60000);
 </script>
 </body>
 </html>
