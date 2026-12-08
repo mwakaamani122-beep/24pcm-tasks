@@ -261,6 +261,13 @@ async function show(){
   };
 }
 if (s) show();
+
+// Keep the screen fresh while the worker is using it (every 60 seconds, only when visible).
+setInterval(() => {
+  if (document.hidden || !s || !s.profile) return;
+  if (tab === "tasks" && !document.querySelector("#tl details[open]")) loadTasks();
+  else if (tab === "work" && !document.querySelector("[data-pf]")) loadWork();
+}, 60000);
 </script>
 </body>
 </html>
