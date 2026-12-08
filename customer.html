@@ -11,10 +11,12 @@
 <div class="wrap" id="app"><p class="sub">Loading...</p></div>
 <script type="module">
 import { db } from "./firebase.js";
+import { bell } from "./notify.js";
 import { boot, logout, friendly, toast, esc, $ } from "./auth.js";
 import { collection, query, where, getDocs, getDoc, doc, setDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 $("#lo").onclick = logout;
 const PAY = "0740185347", s = await boot("customer");
+if (s && s.profile) bell(s.user.uid);
 const kes = n => { n = Math.round(Number(n || 0) * 100) / 100; return "KES " + (n % 1 ? n.toFixed(2) : n.toLocaleString()); };
 let tab = "orders";
 const NAV = [["orders", "📦", "My orders"], ["new", "➕", "New order"], ["me", "👤", "Profile"]];
