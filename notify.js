@@ -16,6 +16,7 @@ export async function bell(uid){
     const n = list.filter(x => !x.read).length; b.textContent = n ? "🔔 " + n : "🔔";
   };
   await load();
+  setInterval(() => { if (!document.hidden) load(); }, 60000);
   b.onclick = async () => {
     const o = document.createElement("div"); o.style.cssText = "position:fixed;inset:0;background:var(--bg);z-index:50;overflow:auto;padding:16px";
     o.innerHTML = `<div class="wrap"><div style="display:flex;justify-content:space-between;align-items:center"><h1 style="margin:0">Notifications</h1><button class="alt" id="nx">Close</button></div>
