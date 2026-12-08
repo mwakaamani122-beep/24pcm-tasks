@@ -22,7 +22,7 @@ label{font-size:12px;color:var(--mut)}
 .banner{background:linear-gradient(135deg,#16305a,#1b2540);border:1px solid var(--line);border-radius:16px;padding:16px;margin:14px 0}
 .note{background:#2a2410;border:1px solid var(--gold);color:var(--gold);border-radius:10px;padding:10px 12px;font-size:13px;margin:10px 0}
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--card);border:1px solid var(--line);padding:10px 16px;border-radius:10px;z-index:50}
-.tabs{display:flex;gap:6px;margin-bottom:14px}.tabs button{flex:1;background:transparent;border:1px solid var(--line);color:var(--tx)}.tabs button.on{background:var(--blue);border-color:var(--blue)}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}.tabs button{flex:1 1 auto;background:transparent;border:1px solid var(--line);color:var(--tx);padding:10px 8px;font-size:14px}.tabs.mtabs{display:grid;grid-template-columns:repeat(4,1fr)}.tabs.mtabs button{padding:10px 2px;font-size:12px;white-space:nowrap;min-width:0}.tabs button.on{background:var(--blue);border-color:var(--blue)}
 .roles{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}.roles button{background:var(--card);border:1px solid var(--line);color:var(--tx);padding:14px 8px}.roles button.on{border-color:var(--gold);color:var(--gold)}
 .err{color:var(--bad);font-size:13px;min-height:18px;margin-bottom:8px}
 .chk{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--mut);margin-bottom:10px}.chk input{width:18px;height:18px;margin:0}
@@ -37,3 +37,6 @@ button.ok{background:var(--ok);color:#06240f;font-weight:700}button.bad{backgrou
 .bnav button{flex:1;background:transparent;color:var(--mut);border-radius:0;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:11px;padding:8px 0}
 .bnav button span{font-size:20px}.bnav button.on{color:var(--blue)}body{padding-bottom:70px}
 button:disabled{opacity:.5;cursor:not-allowed}
+
+/* fit any phone screen, any browser */
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}*,*::before,*::after{box-sizing:border-box}body{overflow-x:hidden}img,textarea,input,select{max-width:100%}.wcard,.banner,.note{overflow-wrap:anywhere}header{padding:12px 14px}.wrap{padding:16px 14px}
