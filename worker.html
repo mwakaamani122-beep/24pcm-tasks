@@ -107,7 +107,8 @@ async function accept(t, btn){
 }
 const LABEL = { accepted: ["In progress", "gold"], submitted: ["Waiting for review", ""], approved: ["Approved", "ok"], rejected: ["Rejected", "bad"] };
 async function loadWork(){
-  let list = [];
+  let list = [], holdH = 24;
+  try { const st = await getDoc(doc(db, "platformSettings", "main")); if (st.exists() && st.data().holdHours) holdH = st.data().holdHours; } catch (e) { console.error(e); }
   try { list = (await getDocs(query(collection(db, "taskAssignments"), where("workerId", "==", s.user.uid)))).docs.map(d => ({ id: d.id, ...d.data() })); }
   catch (e) { console.error(e); $("#wl").innerHTML = `<div class="note">${esc(friendly(e))}</div>`; return; }
   list.sort((a, b) => ((b.acceptedAt && b.acceptedAt.seconds) || 0) - ((a.acceptedAt && a.acceptedAt.seconds) || 0));
@@ -115,7 +116,7 @@ async function loadWork(){
     return `<div class="wcard"><div class="top"><b>${esc(a.title)}</b><span class="badge ${l[1]}">${l[0]}</span></div><p>Reward ${kes(a.reward)}</p>
     ${a.status === "accepted" ? `<button class="gold" data-up="${a.id}" style="width:100%;margin-top:8px">Upload proof</button>` : ""}
     ${a.status === "submitted" ? `<p>Your proof was sent. 24PCM will review it soon.</p>` : ""}
-    ${a.status === "approved" ? `<p>Approved. Payment is released after the hold period${a.holdHours ? " (" + a.holdHours + " hours)" : ""}.</p>` : ""}
+    ${a.status === "approved" ? `<p>Approved! Your ${kes(a.reward)} is on hold for up to ${holdH} hours while we double-check. It can be released sooner, so watch your Wallet.</p>` : ""}
     ${a.status === "rejected" ? `<div class="note">Not accepted.${a.reviewNote ? " Reason: " + esc(a.reviewNote) : ""}</div>` : ""}</div>`; }).join("")
     || `<div class="banner"><b>Nothing here yet</b><p class="sub" style="margin-top:4px">Tasks you accept will show here with their status.</p></div>`;
   document.querySelectorAll("[data-up]").forEach(b => b.onclick = () => proofForm(list.find(x => x.id === b.dataset.up)));
@@ -167,11 +168,11 @@ async function proofForm(a){
   };
 }
 async function loadWallet(){
-  let list = [], wds = [], minW = 5;
+  let list = [], wds = [], minW = 5, holdH = 24;
   try {
     const [l, wd, st] = await Promise.all([getDocs(query(collection(db, "ledger"), where("workerId", "==", s.user.uid))), getDocs(query(collection(db, "withdrawals"), where("workerId", "==", s.user.uid))), getDoc(doc(db, "platformSettings", "main"))]);
     list = l.docs.map(d => d.data()); wds = wd.docs.map(d => ({ id: d.id, ...d.data() }));
-    if (st.exists() && st.data().minWithdrawal != null) minW = Number(st.data().minWithdrawal);
+    if (st.exists() && st.data().minWithdrawal != null) minW = Number(st.data().minWithdrawal); if (st.exists() && st.data().holdHours) holdH = st.data().holdHours;
   } catch (e) { console.error(e); $("#wb").innerHTML = `<div class="note">${esc(friendly(e))}</div>`; return; }
   const now = Date.now(), ms = e => e.availableAtMs || 0;
   const rv = new Set(list.filter(e => e.type === "reversal").map(e => e.assignmentId));
@@ -184,7 +185,7 @@ async function loadWallet(){
   list.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0)); wds.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
   const NM = { earning: "Earned", reversal: "Reversed", adjustment: "Adjustment", withdrawal: "Paid out", referral: "Referral bonus" };
   $("#wb").innerHTML = `<div class="stats"><div class="stat"><b>${kes(avail)}</b>Available</div><div class="stat"><b>${kes(pending)}</b>Pending</div><div class="stat"><b>${kes(out)}</b>Withdrawn</div></div>
-    ${open ? `<div class="note" style="border-color:var(--gold);color:var(--gold)">Withdrawal of ${kes(open.amount)} requested. 24PCM will send it to ${esc(open.payoutNumber)} by M-Pesa.</div>` : `<button class="gold" id="wd" style="width:100%" ${free < minW ? "disabled" : ""}>Withdraw (minimum ${kes(minW)})</button><p class="sub" style="margin-top:10px">${free < minW ? "You can withdraw when you have at least " + kes(minW) + " available. " : ""}Pending money becomes available after the hold period.</p>`}
+    ${open ? `<div class="note" style="border-color:var(--gold);color:var(--gold)">Withdrawal of ${kes(open.amount)} requested. 24PCM will send it to ${esc(open.payoutNumber)} by M-Pesa.</div>` : `<button class="gold" id="wd" style="width:100%" ${free < minW ? "disabled" : ""}>Withdraw (minimum ${kes(minW)})</button><p class="sub" style="margin-top:10px">${free < minW ? "You can withdraw when you have at least " + kes(minW) + " available. " : ""}Pending money is on hold for up to ${holdH} hours while we double-check your work. It can be released sooner. Once it shows as Available you can withdraw it.</p>`}
     ${wds.filter(x => x.status !== "requested").map(x => `<div class="wcard"><div class="top"><b>Withdrawal ${kes(x.amount)}</b><span class="badge ${x.status === "paid" ? "ok" : "bad"}">${x.status === "paid" ? "Paid" : "Rejected"}</span></div><p>${x.status === "paid" ? "M-Pesa: " + esc(x.mpesaRef || "sent") : "Reason: " + esc(x.note || "")}</p></div>`).join("")}
     <h2>History</h2>` + (list.map(e => `<div class="wcard"><div class="top"><b>${NM[e.type] || e.type}${e.title ? ": " + esc(e.title) : ""}</b><span class="badge ${e.amount < 0 ? "bad" : "ok"}">${e.amount < 0 ? "-" : "+"}${kes(Math.abs(e.amount))}</span></div>
       <p>${new Date(e.createdAtMs || 0).toLocaleDateString()}${e.type === "earning" && ms(e) > now ? " · available " + new Date(ms(e)).toLocaleString() : ""}${e.note ? " · " + esc(e.note) : ""}</p></div>`).join("") || `<div class="banner"><b>No money yet</b><p class="sub" style="margin-top:4px">Approved tasks will appear here.</p></div>`);
