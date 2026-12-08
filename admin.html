@@ -36,10 +36,31 @@ async function load(){
   const st = await getDoc(doc(db, "platformSettings", "main")); settings = { ...DEF_SET, ...(st.exists() ? st.data() : {}) };
 }
 const refresh = async () => { await load(); draw(); };
+async function notify(uid, text){ try { await setDoc(doc(collection(db, "notifications")), { userId: uid, text, createdAtMs: Date.now(), read: false }); } catch (e) { console.error(e); } }
+async function refreshCounts(){
+  try {
+    const [o, r, p] = await Promise.all([getDocs(query(collection(db, "orders"), where("status", "==", "pending"))), getDocs(query(collection(db, "taskAssignments"), where("status", "==", "submitted"))), getDocs(query(collection(db, "withdrawals"), where("status", "==", "requested")))]);
+    const w = users.filter(u => u.role === "worker" && u.status === "pending").length, c = { workers: w, orders: o.docs.length, reviews: r.docs.length, payouts: p.docs.length }, L = { workers: "Workers", orders: "Orders", reviews: "Reviews", payouts: "Payouts" };
+    document.querySelectorAll("[data-v]").forEach(b => { const k = b.dataset.v; if (L[k]) b.textContent = L[k] + (c[k] ? " (" + c[k] + ")" : ""); });
+  } catch (e) { console.error(e); }
+}
+async function checkReferral(workerId){
+  try {
+    const u = users.find(z => z.id === workerId); if (!u || !u.referredBy) return;
+    const rid = "ref_" + workerId; if ((await getDoc(doc(db, "ledger", rid))).exists()) return;
+    const n = (await getDocs(query(collection(db, "taskAssignments"), where("workerId", "==", workerId), where("status", "==", "approved")))).docs.length; if (n < 10) return;
+    const rf = users.find(z => z.referralCode === u.referredBy && z.role === "worker" && z.id !== workerId); if (!rf) return;
+    const amt = num(settings.referralReward) || 5;
+    await setDoc(doc(db, "ledger", rid), { workerId: rf.id, type: "referral", amount: amt, title: u.name + " completed 10 tasks", note: "", assignmentId: "", availableAtMs: 0, createdAtMs: Date.now(), createdBy: me.email });
+    notify(rf.id, "Referral bonus: you earned " + kes(amt) + " because " + u.name + " completed 10 approved tasks.");
+    toast("Referral bonus of " + kes(amt) + " paid to " + rf.name);
+  } catch (e) { console.error(e); }
+}
 async function setStatus(u, status, note){
   try {
     await updateDoc(doc(db, "users", u.id), { status });
     if (apps[u.id]) await updateDoc(doc(db, "workerApplications", u.id), { status: status === "active" ? "approved" : status, reviewNote: note || "", reviewedBy: me.email, reviewedAt: serverTimestamp() });
+    notify(u.id, status === "active" ? "You are approved! You can now accept tasks." : status === "rejected" ? "Your application was not approved." + (note ? " Reason: " + note : "") : status === "suspended" ? "Your account was suspended." + (note ? " Reason: " + note : "") : "Your account status changed.");
     toast("Saved"); refresh();
   } catch (e) { console.error(e); toast(friendly(e)); }
 }
@@ -48,6 +69,7 @@ function shell(inner){
   const t = (k, l) => `<button data-v="${k}" class="${view === k ? "on" : ""}">${l}</button>`;
   $("#app").innerHTML = `<div class="tabs">${t("workers", "Workers")}${t("orders", "Orders")}${t("reviews", "Reviews")}${t("money", "Money")}${t("payouts", "Payouts")}${t("tasks", "Tasks")}${t("settings", "Settings")}</div>${inner}`;
   document.querySelectorAll("[data-v]").forEach(b => b.onclick = () => { view = b.dataset.v; draw(); });
+  refreshCounts();
 }
 function draw(){ ({ workers: drawWorkers, orders: drawOrders, reviews: drawReviews, money: drawMoney, payouts: drawPayouts, tasks: drawTasks, settings: drawSettings })[view](); }
 
@@ -157,12 +179,12 @@ async function drawOrders(){
       const bt = writeBatch(db);
       bt.set(doc(db, "tasks", tid), { title: o.title, categoryId: o.categoryId, categoryName: o.categoryName, emoji: o.emoji || "", holdHours: (cat && cat.holdHours) || 24, instructions: o.instructions, link: o.link || "", evidenceRequired: "", proofSteps: o.proofSteps || ["Screenshot"], positions: o.positions, positionsTaken: 0, budget: o.budget, commissionPct: num(settings.commissionPct), reward: r, deadline: "", fundedRef: o.mpesaCode, ownerId: o.customerId, orderId: o.id, status: "published", createdAtMs: t, createdAt: serverTimestamp() });
       bt.update(doc(db, "orders", o.id), { status: "approved", taskId: tid, note: "", processedAtMs: t });
-      await bt.commit(); toast("Task is live"); drawOrders();
+      await bt.commit(); toast("Task is live"); notify(o.customerId, "Payment confirmed. Your task \"" + o.title + "\" is now live for workers."); drawOrders();
     } catch (e) { console.error(e); toast(friendly(e)); }
   });
   document.querySelectorAll("[data-orj]").forEach(b => b.onclick = async () => {
     const o = list.find(x => x.id === b.dataset.orj), note = (prompt("Reason for rejecting (the customer will see this):") || "").trim(); if (!note) return toast("A reason is needed.");
-    try { await updateDoc(doc(db, "orders", o.id), { status: "rejected", note, processedAtMs: Date.now() }); toast("Rejected"); drawOrders(); } catch (e) { console.error(e); toast(friendly(e)); }
+    try { await updateDoc(doc(db, "orders", o.id), { status: "rejected", note, processedAtMs: Date.now() }); toast("Rejected"); notify(o.customerId, "Your order \"" + o.title + "\" was not accepted. Reason: " + note); drawOrders(); } catch (e) { console.error(e); toast(friendly(e)); }
   });
 }
 
@@ -195,7 +217,10 @@ async function review(x, ok, now0){
     }
     b.update(doc(db, "submissions", x.id), { status: st, reviewNote: note, reviewedAt: serverTimestamp() });
     b.update(doc(db, "taskAssignments", x.id), { status: st, reviewNote: note, reviewedAt: serverTimestamp(), ...(ok ? { approvedAtMs: Date.now() } : {}) });
-    await b.commit(); toast(ok ? "Approved" : "Rejected"); drawReviews();
+    await b.commit(); toast(ok ? "Approved" : "Rejected");
+    notify(x.workerId, ok ? "Your proof for \"" + x.title + "\" was approved. " + kes(x.reward) + " is on hold" + (now0 ? "" : " for up to " + (num(settings.holdHours) || 24) + " hours") + "." + (now0 ? " It is available now." : "") : "Your proof for \"" + x.title + "\" was not accepted. Reason: " + note);
+    if (ok) await checkReferral(x.workerId);
+    drawReviews();
   } catch (e) { console.error(e); toast(friendly(e)); }
 }
 
@@ -219,7 +244,7 @@ async function drawMoney(){
       <p>${esc(e.type)}${e.title ? " · " + esc(e.title) : ""}${e.note ? " · " + esc(e.note) : ""} · ${new Date(e.createdAtMs || 0).toLocaleDateString()}</p>
       ${e.type === "earning" && (e.availableAtMs || 0) > now && !rev.has("rev_" + e.id) ? `<button data-rl="${e.id}" style="margin:6px 8px 0 0">Release now</button>` : ""}${e.type === "earning" && !rev.has("rev_" + e.id) ? `<button class="alt" data-rv="${e.id}" style="margin-top:6px">Reverse this earning</button>` : ""}</div>`).join("")}`);
   const put = async (id, data) => { try { await setDoc(doc(db, "ledger", id), { ...data, createdAtMs: Date.now(), createdBy: me.email }); toast("Saved"); drawMoney(); } catch (e) { console.error(e); toast(e.code === "permission-denied" ? "Not allowed. Already reversed?" : friendly(e)); } };
-  document.querySelectorAll("[data-rl]").forEach(b => b.onclick = async () => { if (!confirm("Release this money to the worker now?")) return; try { await updateDoc(doc(db, "ledger", b.dataset.rl), { availableAtMs: Date.now() }); toast("Released"); drawMoney(); } catch (e) { console.error(e); toast(friendly(e)); } });
+  document.querySelectorAll("[data-rl]").forEach(b => b.onclick = async () => { if (!confirm("Release this money to the worker now?")) return; try { await updateDoc(doc(db, "ledger", b.dataset.rl), { availableAtMs: Date.now() }); toast("Released"); const le = ledger.find(z => z.id === b.dataset.rl); if (le) notify(le.workerId, "Good news: " + kes(le.amount) + " for \"" + (le.title || "your task") + "\" has been released to your wallet."); drawMoney(); } catch (e) { console.error(e); toast(friendly(e)); } });
   document.querySelectorAll("[data-rv]").forEach(b => b.onclick = () => {
     const e = ledger.find(x => x.id === b.dataset.rv), note = (prompt("Reason for reversing (for example: unfollowed):") || "").trim(); if (!note) return toast("A reason is needed.");
     put("rev_" + e.id, { workerId: e.workerId, type: "reversal", amount: -e.amount, title: e.title || "", note, assignmentId: e.assignmentId || "", availableAtMs: 0 });
@@ -259,7 +284,7 @@ async function drawPayouts(){
       b.update(doc(db, "withdrawals", x.id), { status: ok ? "paid" : "rejected", mpesaRef: ref, note, processedAtMs: t });
       if (ok) b.set(doc(db, "ledger", "wd_" + x.id), { workerId: x.workerId, type: "withdrawal", amount: -x.amount, title: "", note: "M-Pesa " + ref, assignmentId: "", availableAtMs: 0, createdAtMs: t, createdBy: me.email });
       b.set(doc(db, "withdrawLocks", x.workerId), { open: false, reqId: x.id });
-      await b.commit(); toast(ok ? "Marked as paid" : "Rejected"); drawPayouts();
+      await b.commit(); toast(ok ? "Marked as paid" : "Rejected"); notify(x.workerId, ok ? "Your withdrawal of " + kes(x.amount) + " was sent to " + x.payoutNumber + " by M-Pesa (code " + ref + ")." : "Your withdrawal of " + kes(x.amount) + " was not processed. Reason: " + note); drawPayouts();
     } catch (e) { console.error(e); toast(friendly(e)); }
   };
   document.querySelectorAll("[data-pd]").forEach(b => b.onclick = () => done(list.find(x => x.id === b.dataset.pd), true));
