@@ -12,12 +12,14 @@
 <script type="module">
 import { db } from "./firebase.js";
 import { ADMIN_EMAIL, waitUser, login, createAdminAccount, logout, friendly, toast, esc, $ } from "./auth.js";
+import { extra } from "./admin_extra.js";
 import { collection, getDocs, getDoc, doc, setDoc, updateDoc, deleteDoc, serverTimestamp, query, where, writeBatch, Timestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 $("#lo").onclick = logout;
 const DEF_SET = { commissionPct: 30, freeDailyTasks: 3, minWithdrawal: 5, referralReward: 5, feeDaily: 20, feeWeekly: 100, feeMonthly: 300, holdHours: 24 };
 const DEF_CATS = [["follow", "Follow or subscribe", "➕", 24], ["like", "Like or share", "👍", 24], ["comment", "Comment", "💬", 24], ["visit", "Visit a page or app", "🔗", 24], ["signup", "Sign-up", "📝", 24], ["survey", "Survey", "📋", 24]];
-let me = null, users = [], apps = {}, cats = [], tasks = [], settings = { ...DEF_SET }, view = "workers", filter = "pending", tfilter = "all", rfilter = "submitted", rp = "7", memberLinks = {}, ofilter = "pending", pfilter = "requested", subs = [], ledger = [];
+let me = null, users = [], apps = {}, cats = [], tasks = [], settings = { ...DEF_SET }, view = "workers", filter = "pending", tfilter = "all", rfilter = "submitted", rp = "7", rpFrom = "", rpTo = "", memberLinks = {}, ofilter = "pending", pfilter = "requested", subs = [], ledger = [];
 const num = v => Number(v) || 0;
+const X = extra({ db, get users() { return users; }, get tasks() { return tasks; }, get settings() { return settings; }, esc, kes: n => kes(n), num, toast, friendly });
 const reward = (b, c, n) => n > 0 ? Math.floor(num(b) * (100 - num(c)) / 100 / n * 100) / 100 : 0;
 const kes = n => { n = Math.round(num(n) * 100) / 100; return "KES " + (n % 1 ? n.toFixed(2) : n.toLocaleString()); };
 
@@ -41,7 +43,7 @@ async function notify(uid, text){ try { await setDoc(doc(collection(db, "notific
 async function refreshCounts(){
   try {
     const [o, r, p, mq] = await Promise.all([getDocs(query(collection(db, "orders"), where("status", "==", "pending"))), getDocs(query(collection(db, "taskAssignments"), where("status", "==", "submitted"))), getDocs(query(collection(db, "withdrawals"), where("status", "==", "requested"))), getDocs(query(collection(db, "membershipRequests"), where("status", "==", "pending")))]);
-    const w = users.filter(u => u.role === "worker" && u.status === "pending").length, c = { workers: w, orders: o.docs.length, reviews: r.docs.length, payouts: p.docs.length, members: mq.docs.length }, L = { workers: "Workers", orders: "Orders", reviews: "Reviews", payouts: "Payouts", members: "Members" };
+    const w = users.filter(u => u.role === "worker" && u.status === "pending").length, c = { workers: w, orders: o.docs.length, reviews: r.docs.length, payouts: p.docs.length, members: mq.docs.length }, L = { workers: "Users", orders: "Orders", reviews: "Reviews", payouts: "Payouts", members: "Members" };
     document.querySelectorAll("[data-v]").forEach(b => { const k = b.dataset.v; if (L[k]) b.textContent = L[k] + (c[k] ? " (" + c[k] + ")" : ""); });
     const last = window.__lastC; window.__lastC = c;
     if (last && ["orders", "reviews", "payouts", "members"].includes(view) && last[view] !== c[view]) draw();
@@ -70,27 +72,31 @@ async function setStatus(u, status, note){
 function shell(inner){
   $("#lo").style.display = "";
   const t = (k, l) => `<button data-v="${k}" class="${view === k ? "on" : ""}">${l}</button>`;
-  $("#app").innerHTML = `<div class="tabs mtabs">${t("workers", "Workers")}${t("orders", "Orders")}${t("reviews", "Reviews")}${t("money", "Money")}${t("payouts", "Payouts")}${t("members", "Members")}${t("reports", "Reports")}${t("tasks", "Tasks")}${t("settings", "Settings")}</div>${inner}`;
+  $("#app").innerHTML = `<div class="tabs mtabs">${t("workers", "Users")}${t("orders", "Orders")}${t("reviews", "Reviews")}${t("money", "Wallet")}${t("payouts", "Payouts")}${t("members", "Members")}${t("reports", "Reports")}${t("tasks", "Tasks")}${t("settings", "Settings")}</div>${inner}`;
   document.querySelectorAll("[data-v]").forEach(b => b.onclick = () => { view = b.dataset.v; draw(); });
   refreshCounts();
 }
 function draw(){ ({ workers: drawWorkers, orders: drawOrders, reviews: drawReviews, money: drawMoney, payouts: drawPayouts, members: drawMembers, reports: drawReports, tasks: drawTasks, settings: drawSettings })[view](); }
 
 /* ---------- Workers ---------- */
-function drawWorkers(){
+async function drawWorkers(){
+  let S = {}; try { S = await X.userStats(); } catch (e) { console.error(e); }
   const workers = users.filter(u => u.role === "worker"), customers = users.filter(u => u.role === "customer");
   const cnt = st => workers.filter(w => w.status === st).length;
   const dup = {}; Object.entries(apps).forEach(([id, a]) => (dup[a.payoutNumber] = dup[a.payoutNumber] || []).push(id));
   const list = workers.filter(w => filter === "all" || w.status === filter);
   const tab = (k, l) => `<button data-f="${k}" class="${filter === k ? "on" : ""}">${l}</button>`;
   shell(`<div class="stats"><div class="stat"><b>${users.length}</b>Users</div><div class="stat"><b>${customers.length}</b>Customers</div><div class="stat"><b>${workers.length}</b>Workers</div><div class="stat"><b>${cnt("pending")}</b>Pending</div></div>
+    <button class="gold" id="bm" style="width:100%;margin-bottom:12px">📢 Send message to a group</button>
     <div class="tabs">${tab("pending", "Pending " + cnt("pending"))}${tab("active", "Approved " + cnt("active"))}${tab("rejected", "Rejected " + cnt("rejected"))}${tab("suspended", "Suspended " + cnt("suspended"))}${tab("all", "All")}</div>
     ${list.map(w => { const a = apps[w.id]; const same = a && dup[a.payoutNumber].length > 1 ? dup[a.payoutNumber].filter(i => i !== w.id).map(i => (users.find(x => x.id === i) || {}).name || i) : [];
       return `<div class="wcard"><div class="top"><b>${esc(w.name)}</b><span class="badge ${w.status === "active" ? "ok" : w.status === "pending" ? "gold" : "bad"}">${esc(w.status)}</span></div>
-      <p>${esc(w.phone)} · ${esc(w.email)}</p>${a ? `<p>Skills: ${esc((a.skills || []).join(", "))}</p><p>Payout number: ${esc(a.payoutNumber)}</p>${a.about ? `<p>"${esc(a.about)}"</p>` : ""}` : `<p>No application sent yet.</p>`}
+      <p>${esc(w.phone)} · ${esc(w.email)}</p>${S[w.id] && w.status === "active" ? `<p>Done ${S[w.id].done} tasks · earned ${kes(S[w.id].earned)} · available ${kes(S[w.id].avail)} · held ${kes(S[w.id].pending)} · paid out ${kes(S[w.id].paid)}</p>` : ""}${a ? `<p>Skills: ${esc((a.skills || []).join(", "))}</p><p>Payout number: ${esc(a.payoutNumber)}</p>${a.about ? `<p>"${esc(a.about)}"</p>` : ""}` : `<p>No application sent yet.</p>`}
       ${same.length ? `<div class="warn">Same payout number as: ${esc(same.join(", "))}</div>` : ""}
-      <div class="row">${w.status !== "active" ? `<button class="ok" data-a="active" data-u="${w.id}">Approve</button>` : ""}${w.status !== "rejected" && w.status !== "active" ? `<button class="bad" data-a="rejected" data-u="${w.id}">Reject</button>` : ""}${w.status === "active" ? `<button class="bad" data-a="suspended" data-u="${w.id}">Suspend</button>` : ""}</div></div>`; }).join("") || `<div class="note" style="border-color:var(--line);color:var(--mut)">No workers here.</div>`}
-    <h2>Customers</h2><div class="tablewrap"><table><tr><th>Name</th><th>Phone</th><th>Email</th></tr>${customers.map(u => `<tr><td>${esc(u.name)}</td><td>${esc(u.phone)}</td><td>${esc(u.email)}</td></tr>`).join("") || `<tr><td colspan="3">No customers yet.</td></tr>`}</table></div>`);
+      <div class="row">${w.status !== "active" ? `<button class="ok" data-a="active" data-u="${w.id}">Approve</button>` : ""}${w.status !== "rejected" && w.status !== "active" ? `<button class="bad" data-a="rejected" data-u="${w.id}">Reject</button>` : ""}${w.status === "active" ? `<button class="bad" data-a="suspended" data-u="${w.id}">Suspend</button>` : ""}</div>${X.contact(w)}</div>`; }).join("") || `<div class="note" style="border-color:var(--line);color:var(--mut)">No workers here.</div>`}
+    <h2>Customers (${customers.length})</h2>${customers.map(u => `<div class="wcard"><div class="top"><b>${esc(u.name)}</b><span class="badge">${S[u.id] ? S[u.id].orders : 0} orders</span></div><p>${esc(u.phone)} · ${esc(u.email)}</p><p>Spent on live orders: ${kes(S[u.id] ? S[u.id].spent : 0)}</p>${X.contact(u)}</div>`).join("") || `<p class="sub">No customers yet.</p>`}`);
+  $("#bm").onclick = () => X.composer(null);
+  document.querySelectorAll("[data-msg]").forEach(b => b.onclick = () => X.composer([users.find(x => x.id === b.dataset.msg)]));
   document.querySelectorAll("[data-f]").forEach(b => b.onclick = () => { filter = b.dataset.f; draw(); });
   document.querySelectorAll("[data-a]").forEach(b => b.onclick = () => {
     const u = users.find(x => x.id === b.dataset.u), st = b.dataset.a; let note = "";
@@ -111,9 +117,10 @@ function drawTasks(){
     ${list.map(t => `<div class="wcard"><div class="top"><b>${esc(t.emoji || "")} ${esc(t.title)}</b><span class="badge ${t.status === "published" ? "ok" : t.status === "draft" ? "gold" : ""}">${esc(t.status)}</span></div>
       <p>${esc(t.categoryName)} · ${t.positionsTaken || 0}/${t.positions} taken · budget ${kes(t.budget)} · worker gets ${kes(t.reward)} each (${t.commissionPct}% commission)</p>
       <p>${t.fundedRef ? "Paid, M-Pesa code " + esc(t.fundedRef) : "Not funded yet"}${t.deadline ? " · deadline " + esc(t.deadline) : ""}</p>
-      <div class="row">${t.status === "draft" ? `<button class="ok" data-p="${t.id}">Publish</button><button class="alt" data-d="${t.id}">Delete</button>` : ""}${t.status === "published" ? `<button class="bad" data-c="${t.id}">Close</button>` : ""}</div></div>`).join("") || `<div class="note" style="border-color:var(--line);color:var(--mut)">No tasks here.</div>`}`);
+      <div class="row">${t.status === "draft" ? `<button class="ok" data-p="${t.id}">Publish</button><button class="alt" data-d="${t.id}">Delete</button>` : ""}${t.status === "published" ? `<button class="gold" data-sh="${t.id}">📤 Share</button><button class="bad" data-c="${t.id}">Close</button>` : ""}</div></div>`).join("") || `<div class="note" style="border-color:var(--line);color:var(--mut)">No tasks here.</div>`}`);
   document.querySelectorAll("[data-tf]").forEach(b => b.onclick = () => { tfilter = b.dataset.tf; draw(); });
   $("#nt").onclick = taskForm;
+  document.querySelectorAll("[data-sh]").forEach(b => b.onclick = () => X.shareTask(tasks.find(x => x.id === b.dataset.sh)));
   document.querySelectorAll("[data-p]").forEach(b => b.onclick = async () => {
     const t = tasks.find(x => x.id === b.dataset.p); let ref = t.fundedRef;
     if (!ref) { ref = prompt("This task is not funded. Enter the customer's M-Pesa code to publish:", ""); if (!ref || !ref.trim()) return; ref = ref.trim().toUpperCase(); }
@@ -196,8 +203,8 @@ async function drawReports(){
   let led, ords, wds, asg;
   try { [led, ords, wds, asg] = await Promise.all(["ledger", "orders", "withdrawals", "taskAssignments"].map(c => getDocs(collection(db, c)).then(r => r.docs.map(d => ({ id: d.id, ...d.data() }))))); }
   catch (e) { console.error(e); return shell(`<div class="note">${esc(friendly(e))}</div>`); }
-  const now = Date.now(), from = rp === "all" ? 0 : rp === "1" ? new Date(now + 10800000).setUTCHours(0, 0, 0, 0) - 10800000 : now - Number(rp) * 86400000;
-  const inP = ms => (ms || 0) >= from, day = ms => new Date((ms || 0) + 10800000).toISOString().slice(0, 10), sum = (l, f = x => x) => l.reduce((x, e) => x + num(f(e)), 0);
+  const now = Date.now(), cu = rp === "custom" && rpFrom && rpTo, from = cu ? Date.parse(rpFrom + "T00:00:00+03:00") : rp === "all" ? 0 : rp === "1" ? new Date(now + 10800000).setUTCHours(0, 0, 0, 0) - 10800000 : now - Number(rp) * 86400000, to = cu ? Date.parse(rpTo + "T23:59:59+03:00") : Infinity;
+  const inP = ms => (ms || 0) >= from && (ms || 0) <= to, day = ms => new Date((ms || 0) + 10800000).toISOString().slice(0, 10), sum = (l, f = x => x) => l.reduce((x, e) => x + num(f(e)), 0);
   const live = t => t.status === "published" || t.status === "closed";
   const funded = tasks.filter(t => live(t) && inP(t.createdAtMs));
   const moneyIn = sum(funded, t => t.budget), toWorkers = sum(funded, t => num(t.reward) * num(t.positions)), share = moneyIn - toWorkers;
@@ -207,19 +214,21 @@ async function drawReports(){
   const owed = sum(led, e => e.amount), asked = wds.filter(w => w.status === "requested");
   const reserved = sum(tasks.filter(t => t.status === "published"), t => num(t.reward) * Math.max(0, num(t.positions) - num(t.positionsTaken)));
   const cnt = (l, f) => l.filter(f).length, U = users.filter(u => u.role === "worker");
-  const days = Array.from({ length: 7 }, (_, i) => day(now - i * 86400000));
+  const days = cu ? Array.from({ length: Math.min(62, Math.max(1, Math.round((to - from) / 86400000))) }, (_, i) => day(to - i * 86400000)) : Array.from({ length: 7 }, (_, i) => day(now - i * 86400000));
   const row = d => { const e = led.filter(x => day(x.createdAtMs) === d);
     return `<tr><td>${d.slice(5)}</td><td>${cnt(e, x => x.type === "earning")}</td><td>${kes(sum(e.filter(x => x.type === "earning"), x => x.amount))}</td><td>${kes(sum(tasks.filter(t => live(t) && day(t.createdAtMs) === d), t => t.budget))}</td><td>${kes(-sum(e.filter(x => x.type === "withdrawal"), x => x.amount))}</td></tr>`; };
   const P = (k, l) => `<button data-rp="${k}" class="${rp === k ? "on" : ""}">${l}</button>`, st = (b, l) => `<div class="stat"><b>${b}</b>${l}</div>`;
   shell(`<div class="tabs">${P("1", "Today")}${P("7", "7 days")}${P("30", "30 days")}${P("all", "All time")}</div>
+    <div class="card" style="padding:10px;margin-bottom:12px"><b>Pick dates</b><div style="display:flex;gap:8px;margin-top:6px"><input type="date" id="rf" value="${rpFrom}" style="flex:1"><input type="date" id="rt" value="${rpTo}" style="flex:1"></div><button class="${cu ? "gold" : "alt"}" id="rg" style="width:100%;margin-top:8px">Show these dates</button></div>
     <h2 style="margin-top:0">Money</h2><div class="stats">${st(kes(moneyIn), "Customers paid (tasks live)")}${st(kes(share), "24PCM share")}${st(kes(toWorkers), "Set aside for workers")}${st(kes(reserved), "Not yet taken (live tasks)")}</div>
     <h2>Workers</h2><div class="stats">${st(kes(earned), "Earned")}${st(kes(paid), "Paid out")}${st(kes(rev + adj), "Reversals and bonuses")}${st(kes(owed), "Owed to workers now")}</div>
     <p class="sub">Payout requests waiting: ${asked.length} (${kes(sum(asked, w => w.amount))}).</p>
     <h2>Activity</h2><div class="stats">${st(cnt(U, u => u.status === "active"), "Active workers")}${st(cnt(U, u => u.status === "pending"), "Workers waiting")}${st(cnt(users, u => u.role === "customer"), "Customers")}${st(cnt(ords, o => o.status === "pending"), "Orders to confirm")}</div>
     <div class="stats">${st(cnt(asg, a => a.status === "accepted"), "Tasks in progress")}${st(cnt(asg, a => a.status === "submitted"), "Proofs to review")}${st(cnt(asg, a => a.status === "approved"), "Approved tasks")}${st(cnt(asg, a => a.status === "rejected"), "Rejected tasks")}</div>
-    <h2>Last 7 days</h2><div class="tablewrap"><table><tr><th>Day</th><th>Done</th><th>Earned</th><th>Paid in</th><th>Paid out</th></tr>${days.map(row).join("")}</table></div>
+    <h2>${cu ? "Day by day" : "Last 7 days"}</h2><div class="tablewrap"><table><tr><th>Day</th><th>Done</th><th>Earned</th><th>Paid in</th><th>Paid out</th></tr>${days.map(row).join("")}</table></div>
     <p class="sub" style="margin-top:10px">"Paid in" is the customer budget of tasks that went live that day. "Owed to workers now" is the total of all wallets (held and available).</p>`);
   document.querySelectorAll("[data-rp]").forEach(b => b.onclick = () => { rp = b.dataset.rp; drawReports(); });
+  $("#rg").onclick = () => { if (!$("#rf").value || !$("#rt").value || $("#rf").value > $("#rt").value) return toast("Pick a start date and an end date (start first)."); rpFrom = $("#rf").value; rpTo = $("#rt").value; rp = "custom"; drawReports(); };
 }
 
 /* ---------- Orders (Phase 10) ---------- */
@@ -298,13 +307,14 @@ async function drawMoney(){
   shell(`<p class="sub">Loading...</p>`);
   try { ledger = (await getDocs(collection(db, "ledger"))).docs.map(d => ({ id: d.id, ...d.data() })); }
   catch (e) { console.error(e); return shell(`<div class="note">${esc(friendly(e))}</div>`); }
+  let ov = ""; try { ov = await X.walletHtml(true); } catch (e) { console.error(e); ov = `<div class="note">${esc(friendly(e))}</div>`; }
   const now = Date.now(), nm = id => (users.find(u => u.id === id) || {}).name || id;
   const rvs = new Set(ledger.filter(e => e.type === "reversal").map(e => e.assignmentId)), late = new Set(ledger.filter(e => e.type === "earning" && (e.availableAtMs || 0) > now).map(e => e.assignmentId));
   const by = {}; ledger.forEach(e => { const o = by[e.workerId] = by[e.workerId] || { a: 0, p: 0, w: 0 }; if (e.type === "earning" && (e.availableAtMs || 0) > now && !rvs.has(e.assignmentId)) o.p += e.amount; if ((e.availableAtMs || 0) <= now && !(e.type === "reversal" && late.has(e.assignmentId))) o.a += e.amount; if (e.type === "withdrawal") o.w -= e.amount; });
   const workers = users.filter(u => u.role === "worker" && u.status === "active");
   const rev = new Set(ledger.filter(e => e.type === "reversal").map(e => e.id));
   ledger.sort((x, y) => (y.createdAtMs || 0) - (x.createdAtMs || 0));
-  shell(`<h2 style="margin-top:0">Worker balances</h2><div class="tablewrap"><table><tr><th>Worker</th><th>Available</th><th>Pending</th><th>Paid out</th></tr>${Object.keys(by).map(id => `<tr><td>${esc(nm(id))}</td><td>${kes(by[id].a)}</td><td>${kes(by[id].p)}</td><td>${kes(by[id].w)}</td></tr>`).join("") || `<tr><td colspan="4">No entries yet.</td></tr>`}</table></div>
+  shell(ov + `<h2>Worker balances</h2><div class="tablewrap"><table><tr><th>Worker</th><th>Available</th><th>Pending</th><th>Paid out</th></tr>${Object.keys(by).map(id => `<tr><td>${esc(nm(id))}</td><td>${kes(by[id].a)}</td><td>${kes(by[id].p)}</td><td>${kes(by[id].w)}</td></tr>`).join("") || `<tr><td colspan="4">No entries yet.</td></tr>`}</table></div>
     <h2>Add an adjustment</h2><p class="sub">Use a negative amount to remove money (for example, a worker unfollowed).</p>
     <label>Worker</label><select id="m_w">${workers.map(u => `<option value="${u.id}">${esc(u.name)}</option>`).join("")}</select>
     <label>Amount (KES, can be negative)</label><input id="m_a" type="number" step="0.01"><label>Reason</label><input id="m_n" maxlength="120">
