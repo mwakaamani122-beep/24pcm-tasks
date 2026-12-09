@@ -9,10 +9,14 @@
 <body>
 <header><div class="logo">24<b>PCM</b> <span class="sub" style="font-weight:400;font-size:13px">Admin</span></div><button class="alt" id="lo" style="display:none">Log out</button></header>
 <div class="wrap" id="app"><p class="sub">Loading...</p></div>
+<script>
+// If a file fails to load, show a clear message instead of an endless "Loading...".
+addEventListener("error", function (e) { var a = document.getElementById("app"); if (!a || !/Loading|Opening/.test(a.textContent)) return; a.insertAdjacentHTML("beforeend", '<p style="color:#ff8a8a;margin-top:14px">Something did not load. Check that every file from the latest update is in GitHub, then reload. Tell 24PCM if it continues.</p>'); }, true);
+</script>
 <script type="module">
 import { db } from "./firebase.js";
 import { ADMIN_EMAIL, waitUser, login, createAdminAccount, logout, friendly, toast, esc, $ } from "./auth.js";
-import { extra } from "./admin_extra.js";
+const { extra } = await import("./admin_extra.js").catch(() => ({ extra: () => ({ walletHtml: async () => "", userStats: async () => ({}), contact: () => "", composer: () => toast("Add admin_extra.js to GitHub"), shareTask: () => toast("Add admin_extra.js to GitHub") }) }));
 import { collection, getDocs, getDoc, doc, setDoc, updateDoc, deleteDoc, serverTimestamp, query, where, writeBatch, Timestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 $("#lo").onclick = logout;
 const DEF_SET = { commissionPct: 30, freeDailyTasks: 3, minWithdrawal: 5, referralReward: 5, feeDaily: 20, feeWeekly: 100, feeMonthly: 300, holdHours: 24 };
