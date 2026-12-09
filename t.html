@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>24PCM Tasks - New task</title>
+<link rel="stylesheet" href="shared.css">
+</head>
+<body>
+<header><div class="logo">24<b>PCM</b> <span class="sub" style="font-weight:400;font-size:13px">Tasks</span></div></header>
+<div class="wrap" id="app"><p class="sub">Opening your task...</p></div>
+<script type="module">
+import { waitUser, getProfile, ADMIN_EMAIL, $ } from "./auth.js";
+const id = (new URLSearchParams(location.search).get("id") || "").trim();
+const ok = /^[A-Za-z0-9_-]{2,80}$/.test(id);
+if (ok) { try { localStorage.setItem("pendingTask", id); } catch (e) { /* ignore */ } }
+const u = await waitUser().catch(() => null);
+if (u && ok) {
+  const p = await getProfile(u.uid).catch(() => null);
+  if (u.email === ADMIN_EMAIL) location.replace("admin.html");
+  else if (p && p.role === "worker") location.replace("worker.html?task=" + encodeURIComponent(id));
+  else $("#app").innerHTML = `<h1>This task is for workers</h1><p class="sub">You are logged in as a customer. To do tasks, log out and sign up as a worker.</p><a class="card" href="customer.html"><b>Go to my orders</b></a>`;
+} else {
+  $("#app").innerHTML = `<h1>🔔 A task is waiting for you</h1><p class="sub">Log in or sign up as a worker to reach it. Free to join. Get paid by M-Pesa.</p>
+    <a class="card" href="join.html?role=worker&mode=login"><div class="tile">🔑</div><div><b>I have an account</b><span class="sm">Tap here to log in and open the task</span></div></a>
+    <a class="card" href="join.html?role=worker"><div class="tile">✨</div><div><b>I am new</b><span class="sm">Tap here to sign up, then open the task</span></div></a>`;
+}
+</script>
+</body>
+</html>
