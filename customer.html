@@ -12,6 +12,7 @@
 <script type="module">
 import { db } from "./firebase.js";
 import { bell } from "./notify.js";
+import { ping } from "./alert.js";
 import { boot, logout, friendly, toast, esc, $ } from "./auth.js";
 import { collection, query, where, getDocs, getDoc, doc, setDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 $("#lo").onclick = logout;
@@ -78,7 +79,7 @@ Screenshot of your profile</textarea>
     $("#o_s").disabled = true;
     try {
       await setDoc(doc(db, "orders", "mp_" + code), { customerId: s.user.uid, customerName: s.profile.name, customerPhone: s.profile.phone, title, categoryId: c.id, categoryName: c.name, emoji: c.emoji || "", instructions: $("#o_i").value.trim(), link: $("#o_l").value.trim(), proofSteps: steps, positions: n, budget: b, mpesaCode: code, status: "pending", createdAtMs: Date.now() });
-      toast("Order sent"); tab = "orders"; shell();
+      ping("New order to confirm"); toast("Order sent"); tab = "orders"; shell();
     } catch (e) { console.error(e); $("#o_er").textContent = e.code === "permission-denied" ? "Not allowed. This M-Pesa code may already be used." : friendly(e); $("#o_s").disabled = false; }
   };
 }
