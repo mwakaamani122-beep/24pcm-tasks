@@ -9,15 +9,19 @@
 <body>
 <header><div class="logo">24<b>PCM</b> <span class="sub" style="font-weight:400;font-size:13px">Worker</span></div><button class="alt" id="lo">Log out</button></header>
 <div class="wrap" id="app"><p class="sub">Loading...</p></div>
+<script>
+// If a file fails to load, show a clear message instead of an endless "Loading...".
+addEventListener("error", function (e) { var a = document.getElementById("app"); if (!a || !/Loading|Opening/.test(a.textContent)) return; a.insertAdjacentHTML("beforeend", '<p style="color:#ff8a8a;margin-top:14px">Something did not load. Check that every file from the latest update is in GitHub, then reload. Tell 24PCM if it continues.</p>'); }, true);
+</script>
 <script type="module">
 import { db } from "./firebase.js";
-import { bell } from "./notify.js";
-import { ping } from "./alert.js";
 import { boot, logout, friendly, toast, esc, $ } from "./auth.js";
 import { collection, query, where, getDocs, doc, getDoc, setDoc, updateDoc, runTransaction, writeBatch, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 $("#lo").onclick = logout;
 const SKILLS = ["Social media", "Surveys", "Sign-ups", "App testing", "Data entry", "Writing", "Design", "Translation"];
 const s = await boot("worker");
+const bell = await import("./notify.js").then(m => m.bell, () => () => {});
+const ping = await import("./alert.js").then(m => m.ping, () => () => {});
 if (s && s.profile) bell(s.user.uid);
 
 let tab = "tasks";
