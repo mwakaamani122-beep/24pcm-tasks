@@ -12,6 +12,7 @@
 <script type="module">
 import { db } from "./firebase.js";
 import { bell } from "./notify.js";
+import { ping } from "./alert.js";
 import { boot, logout, friendly, toast, esc, $ } from "./auth.js";
 import { collection, query, where, getDocs, doc, getDoc, setDoc, updateDoc, runTransaction, writeBatch, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 $("#lo").onclick = logout;
@@ -168,7 +169,7 @@ async function proofForm(a){
       const batch = writeBatch(db);
       batch.set(doc(db, "submissions", a.id), { assignmentId: a.id, taskId: a.taskId, workerId: s.user.uid, workerName: s.profile.name, title: a.title, reward: a.reward, proofText: $("#pt").value.trim(), proofImages: data, proofLabels: steps, status: "submitted", createdAt: serverTimestamp() });
       batch.update(doc(db, "taskAssignments", a.id), { status: "submitted", submittedAt: serverTimestamp() });
-      await batch.commit(); toast("Proof sent"); loadWork();
+      await batch.commit(); ping("New proof to review"); toast("Proof sent"); loadWork();
     } catch (e) { console.error(e); $("#pe").textContent = e.code === "permission-denied" ? "Not allowed. You may have already sent proof for this task." : friendly(e); $("#ps2").disabled = false; }
   };
 }
@@ -192,7 +193,7 @@ async function loadPlan(){
       const code = $("#mc").value.trim().toUpperCase().replace(/\s/g, ""); $("#me2").textContent = "";
       if (!/^[A-Z0-9]{8,12}$/.test(code)) return $("#me2").textContent = "Enter the M-Pesa code from your payment message.";
       $("#mb").disabled = true;
-      try { await setDoc(doc(db, "membershipRequests", "mem_" + code), { workerId: uid, workerName: s.profile.name, plan: k, amount: fee[k], mpesaCode: code, status: "pending", createdAtMs: Date.now() }); toast("Sent. 24PCM will confirm soon."); loadPlan(); }
+      try { await setDoc(doc(db, "membershipRequests", "mem_" + code), { workerId: uid, workerName: s.profile.name, plan: k, amount: fee[k], mpesaCode: code, status: "pending", createdAtMs: Date.now() }); ping("New membership payment to confirm"); toast("Sent. 24PCM will confirm soon."); loadPlan(); }
       catch (e) { console.error(e); $("#me2").textContent = e.code === "permission-denied" ? "Not allowed. This M-Pesa code may already be used." : friendly(e); $("#mb").disabled = false; }
     };
   });
@@ -230,7 +231,7 @@ async function loadWallet(){
       const id = "w_" + s.user.uid + "_" + Date.now(), b = writeBatch(db);
       b.set(doc(db, "withdrawals", id), { workerId: s.user.uid, workerName: s.profile.name, payoutNumber: ap.data().payoutNumber, amount: amt, status: "requested", createdAtMs: Date.now() });
       b.set(doc(db, "withdrawLocks", s.user.uid), { open: true, reqId: id });
-      await b.commit(); toast("Withdrawal requested"); loadWallet();
+      await b.commit(); ping("New withdrawal request"); toast("Withdrawal requested"); loadWallet();
     } catch (e) { console.error(e); toast(e.code === "permission-denied" ? "Not allowed. You may already have a request open." : friendly(e)); wb.disabled = false; }
   };
 }
@@ -256,7 +257,7 @@ async function show(){
     if (!pick.size) return $("#er").textContent = "Pick at least one skill.";
     if (!/^(07|01)\d{8}$/.test(pn)) return $("#er").textContent = "Enter a valid M-Pesa number like 0712345678.";
     $("#sub").disabled = true;
-    try { await setDoc(doc(db, "workerApplications", s.user.uid), { userId: s.user.uid, skills: [...pick], payoutNumber: pn, about: $("#ab").value.trim(), status: "submitted", createdAt: serverTimestamp() }); show(); }
+    try { await setDoc(doc(db, "workerApplications", s.user.uid), { userId: s.user.uid, skills: [...pick], payoutNumber: pn, about: $("#ab").value.trim(), status: "submitted", createdAt: serverTimestamp() }); ping("New worker waiting for approval"); show(); }
     catch (e) { console.error(e); $("#er").textContent = friendly(e); $("#sub").disabled = false; }
   };
 }
