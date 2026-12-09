@@ -82,13 +82,20 @@ async function loadTasks(){
     if (member) { try { const g = await getDoc(doc(db, "memberLinks", "main")); grp = g.exists() ? (g.data().groupLink || "") : ""; } catch (e) { console.error(e); } }
   } catch (e) { console.error(e); $("#tl").innerHTML = `<div class="note">${esc(friendly(e))}</div>`; return; }
   const full = !member && used >= limit;
-  $("#tl").innerHTML = `<div class="note" style="border-color:var(--line);color:var(--mut)">${member ? "Member: no daily limit." : `Today: ${used} of ${limit} free tasks used.`}</div>` + (chan ? `<a class="wcard" href="${esc(chan)}" target="_blank" rel="noopener" style="display:block;text-decoration:none;color:var(--tx)"><b>📣 Follow our WhatsApp channel</b><p>Be the first to see new tasks and updates.</p></a>` : "") + (grp ? `<a class="wcard" href="${esc(grp)}" target="_blank" rel="noopener" style="display:block;text-decoration:none;color:var(--tx);border-color:var(--gold)"><b>⭐ Members group</b><p>Join the members-only group.</p></a>` : "") + (list.map(t => `<div class="wcard"><div class="top"><b>${esc(t.emoji || "")} ${esc(t.title)}</b><span class="badge ok">${kes(t.reward)}</span></div>
+  $("#tl").innerHTML = `<div class="note" style="border-color:var(--line);color:var(--mut)">${member ? "Member: no daily limit." : `Today: ${used} of ${limit} free tasks used.`}</div>` + (chan ? `<a class="wcard" href="${esc(chan)}" target="_blank" rel="noopener" style="display:block;text-decoration:none;color:var(--tx)"><b>📣 Follow our WhatsApp channel</b><p>Be the first to see new tasks and updates.</p></a>` : "") + (grp ? `<a class="wcard" href="${esc(grp)}" target="_blank" rel="noopener" style="display:block;text-decoration:none;color:var(--tx);border-color:var(--gold)"><b>⭐ Members group</b><p>Join the members-only group.</p></a>` : "") + (list.map(t => `<div class="wcard" id="task-${t.id}"><div class="top"><b>${esc(t.emoji || "")} ${esc(t.title)}</b><span class="badge ok">${kes(t.reward)}</span></div>
     <p>${esc(t.categoryName)} · ${t.positions - (t.positionsTaken || 0)} spots left${t.deadline ? " · until " + esc(t.deadline) : ""}</p>
     <details style="margin-top:8px"><summary class="sub" style="cursor:pointer">See details</summary>
     <h2 style="font-size:14px;margin:10px 0 2px">What to do</h2>${fmt(t.instructions) || "<p>No extra instructions.</p>"}${t.link ? `<p style="margin:8px 0"><a href="${esc(t.link)}" target="_blank" rel="noopener">Open the link</a></p>` : ""}${t.evidenceRequired ? `<h2 style="font-size:14px;margin:10px 0 2px">Proof to upload</h2>${fmt(t.evidenceRequired)}` : ""}</details>
     <div class="row"><button class="gold" data-acc="${t.id}" ${full ? "disabled" : ""}>${full ? "Daily limit reached" : "Accept task"}</button></div></div>`).join("")
     || `<div class="banner"><b>No tasks right now</b><p class="sub" style="margin-top:4px">New tasks will appear here. Check back soon.</p></div>`);
   document.querySelectorAll("[data-acc]").forEach(b => b.onclick = () => accept(list.find(x => x.id === b.dataset.acc), b));
+  let want = new URLSearchParams(location.search).get("task"); try { want = want || localStorage.getItem("pendingTask"); localStorage.removeItem("pendingTask"); } catch (e) { /* ignore */ }
+  if (want) {
+    try { history.replaceState(null, "", location.pathname); } catch (e) { /* ignore */ }
+    const el = document.getElementById("task-" + want);
+    if (el) { el.style.borderColor = "var(--gold)"; const d = el.querySelector("details"); if (d) d.open = true; el.scrollIntoView({ behavior: "smooth", block: "center" }); }
+    else $("#tl").insertAdjacentHTML("afterbegin", `<div class="note">That task is not open any more (it may be full, closed or already accepted). Here are the tasks open now.</div>`);
+  }
 }
 async function accept(t, btn){
   if (!t || !confirm("Accept this task? You must finish and send proof.")) return;
@@ -215,7 +222,8 @@ async function loadWallet(){
   const free = Math.max(0, Math.round((avail - (open ? open.amount : 0)) * 100) / 100);
   list.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0)); wds.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
   const NM = { earning: "Earned", reversal: "Reversed", adjustment: "Adjustment", withdrawal: "Paid out", referral: "Referral bonus" };
-  $("#wb").innerHTML = `<div class="stats"><div class="stat"><b>${kes(avail)}</b>Available</div><div class="stat"><b>${kes(pending)}</b>Pending</div><div class="stat"><b>${kes(out)}</b>Withdrawn</div></div>
+  const earnedAll = Math.round(list.filter(e => e.type !== "withdrawal").reduce((a, e) => a + e.amount, 0) * 100) / 100, doneN = list.filter(e => e.type === "earning" && !rv.has(e.assignmentId)).length;
+  $("#wb").innerHTML = `<div class="stats"><div class="stat"><b>${kes(avail)}</b>Available to withdraw</div><div class="stat"><b>${kes(pending)}</b>On hold</div><div class="stat"><b>${kes(open ? open.amount : 0)}</b>Waiting to be sent</div><div class="stat"><b>${kes(earnedAll)}</b>Total earned</div><div class="stat"><b>${kes(out)}</b>Paid to M-Pesa</div><div class="stat"><b>${doneN}</b>Tasks approved</div></div>
     ${open ? `<div class="note" style="border-color:var(--gold);color:var(--gold)">Withdrawal of ${kes(open.amount)} requested. 24PCM will send it to ${esc(open.payoutNumber)} by M-Pesa.</div>` : `<button class="gold" id="wd" style="width:100%" ${free < minW ? "disabled" : ""}>Withdraw (minimum ${kes(minW)})</button><p class="sub" style="margin-top:10px">${free < minW ? "You can withdraw when you have at least " + kes(minW) + " available. " : ""}Pending money is on hold for up to ${holdH} hours while we double-check your work. It can be released sooner. Once it shows as Available you can withdraw it.</p>`}
     ${wds.filter(x => x.status !== "requested").map(x => `<div class="wcard"><div class="top"><b>Withdrawal ${kes(x.amount)}</b><span class="badge ${x.status === "paid" ? "ok" : "bad"}">${x.status === "paid" ? "Paid" : "Rejected"}</span></div><p>${x.status === "paid" ? "M-Pesa: " + esc(x.mpesaRef || "sent") : "Reason: " + esc(x.note || "")}</p></div>`).join("")}
     <h2>History</h2>` + (list.map(e => `<div class="wcard"><div class="top"><b>${NM[e.type] || e.type}${e.title ? ": " + esc(e.title) : ""}</b><span class="badge ${e.amount < 0 ? "bad" : "ok"}">${e.amount < 0 ? "-" : "+"}${kes(Math.abs(e.amount))}</span></div>
