@@ -7,7 +7,9 @@ self.addEventListener("fetch", e => {
   if (r.method !== "GET") return;
   const h = new URL(r.url).hostname;
   if (h.includes("firestore.googleapis.com") || h.includes("identitytoolkit") || h.includes("securetoken") || h.includes("ntfy.sh")) return;
-  e.respondWith(fetch(r).then(res => {
+  // Same-site files are always checked with the server first, so updates reach installed apps quickly.
+  const req = new URL(r.url).origin === location.origin ? new Request(r.url, { cache: "no-cache", credentials: "same-origin" }) : r;
+  e.respondWith(fetch(req).then(res => {
     if (res && (res.ok || res.type === "opaque")) { const cp = res.clone(); caches.open(C).then(c => c.put(r, cp)); }
     return res;
   }).catch(() => caches.match(r).then(x => x || (r.mode === "navigate" ? caches.match("index.html") : undefined))));
